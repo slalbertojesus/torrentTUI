@@ -15,6 +15,7 @@
 //! a malformed element is skipped, a failed provider becomes a short error
 //! label, and the other provider's results still render.
 
+pub mod adult;
 pub mod apibay;
 pub mod live;
 pub mod torrents_csv;
@@ -93,6 +94,8 @@ pub struct SearchResult {
     /// usable; rendered as "?".
     pub added: Option<u64>,
     pub source: SourceSet,
+    /// Pornography, as far as [`adult`] can tell.
+    pub adult: bool,
 }
 
 /// An indexer's listing time as `Some(unix seconds)`. Zero is how both
@@ -190,7 +193,9 @@ async fn run_search(
 
     SearchOutcome {
         generation,
-        results: merge_and_rank(lists, config.max_results.clamp(1, 500)),
+        // `max_results` is applied to what is shown, after adult results are
+        // taken out, so hidden rows don't eat into it.
+        results: merge_and_rank(lists, 500),
         provider_errors,
         broadened: false,
     }
@@ -258,6 +263,7 @@ pub fn merge_and_rank(lists: Vec<Vec<SearchResult>>, cap: usize) -> Vec<SearchRe
                     (a, b) => a.or(b),
                 };
                 existing.source.merge(result.source);
+                existing.adult |= result.adult;
             }
             Entry::Vacant(v) => {
                 v.insert(result);
@@ -338,6 +344,7 @@ mod tests {
             leechers: 0,
             added: None,
             source,
+            adult: false,
         }
     }
 

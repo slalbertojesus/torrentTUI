@@ -313,6 +313,10 @@ pub struct SearchState {
     pub trusted: HashSet<String>,
     /// Live search: when to query the providers, if typing stays paused.
     pub due: Option<Instant>,
+    /// Adult results left out of `results`.
+    pub adult_hidden: usize,
+    /// The NSFW setting was toggled and is not yet written to the config.
+    pub nsfw_unsaved: bool,
 }
 
 impl SearchState {
@@ -335,6 +339,8 @@ impl SearchState {
             pool: Vec::new(),
             trusted: HashSet::new(),
             due: None,
+            adult_hidden: 0,
+            nsfw_unsaved: false,
         }
     }
 }
@@ -1149,14 +1155,38 @@ impl App {
         if query.is_empty() {
             return None;
         }
+        if self.block_adult_query(&query) {
+            return None;
+        }
         self.search.query = query.clone();
         Some((query, self.arm_search()))
+    }
+
+    /// Whether NSFW being off forbids searching for `query`.
+    pub fn search_blocked(&self, query: &str) -> bool {
+        !self.search_config.nsfw && crate::search::adult::adult_title(query)
+    }
+
+    /// Refuse an adult query while NSFW is off: nothing is sent to the
+    /// indexers, and an earlier request still in flight is dropped.
+    fn block_adult_query(&mut self, query: &str) -> bool {
+        if !self.search_blocked(query) {
+            return false;
+        }
+        self.search.generation += 1;
+        self.search.in_flight = false;
+        self.search.due = None;
+        self.search.searched_once = true;
+        self.search.results.clear();
+        self.search.provider_errors.clear();
+        self.select_search_row(0);
+        true
     }
 
     /// Re-arm the previously fired query (the `r` retry): same generation
     /// bump, no dependence on the edit buffer.
     pub fn refire_search(&mut self) -> Option<(String, u64)> {
-        if self.search.query.is_empty() {
+        if self.search.query.is_empty() || self.block_adult_query(&self.search.query.clone()) {
             return None;
         }
         Some((self.search.query.clone(), self.arm_search()))
@@ -1182,35 +1212,32 @@ impl App {
         self.search.in_flight = false;
         self.search.provider_errors = outcome.provider_errors;
         self.search.searched_once = true;
-        if self.search_config.live {
-            // Results can land under the cursor: stay on the row the user is
-            // on, unless they are still typing and have not moved off the top.
-            let keep = (self.mode != AppMode::Search || self.search.selected > 0)
-                .then(|| self.selected_search_result().map(|r| r.info_hash.clone()))
-                .flatten();
-            self.search.trusted = if outcome.broadened {
-                HashSet::new()
-            } else {
-                outcome
-                    .results
-                    .iter()
-                    .map(|r| r.info_hash.clone())
-                    .collect()
-            };
-            let pool = std::mem::take(&mut self.search.pool);
-            self.search.pool = crate::search::merge_and_rank(
-                vec![outcome.results, pool],
-                crate::search::live::MAX_POOL,
-            );
-            self.refresh_search_view(keep);
+        // Results can land under the cursor in live mode: stay on the row the
+        // user is on, unless they are still typing and have not moved off the
+        // top. Otherwise start at the top of the sorted list.
+        let keep = (self.search_config.live
+            && (self.mode != AppMode::Search || self.search.selected > 0))
+            .then(|| self.selected_search_result().map(|r| r.info_hash.clone()))
+            .flatten();
+        self.search.trusted = if outcome.broadened {
+            HashSet::new()
         } else {
-            self.search.results = outcome.results;
-            // Fresh results honor the session's sticky sort, and the cursor
-            // starts at the top of the *sorted* list rather than following
-            // whatever the previous selection was.
-            self.resort_search_results();
-            self.select_search_row(0);
-        }
+            outcome
+                .results
+                .iter()
+                .map(|r| r.info_hash.clone())
+                .collect()
+        };
+        let old = if self.search_config.live {
+            std::mem::take(&mut self.search.pool)
+        } else {
+            Vec::new()
+        };
+        self.search.pool = crate::search::merge_and_rank(
+            vec![outcome.results, old],
+            crate::search::live::MAX_POOL,
+        );
+        self.refresh_search_view(keep);
         self.in_search_view()
     }
 
@@ -1221,22 +1248,34 @@ impl App {
         self.search.table_state = table_state;
     }
 
-    /// Live search: rebuild `results` from the pool for the current buffer,
-    /// putting the cursor on `keep` if it is still listed, else on top.
+    /// Rebuild `results` from the pool (filtered by the buffer in live mode,
+    /// and without adult results unless NSFW is on), putting the cursor on
+    /// `keep` if it is still listed, else on top.
     fn refresh_search_view(&mut self, keep: Option<String>) {
+        let live = self.search_config.live;
         let typed = self.search.input.as_str().trim();
         let exact = typed == self.search.query;
+        let mut hidden = 0;
+        // An adult query shows nothing at all, not even innocent-looking rows.
+        let blocked = self.search_blocked(if live { typed } else { &self.search.query });
         self.search.results = self
             .search
             .pool
             .iter()
             .filter(|r| {
-                !typed.is_empty()
-                    && ((exact && self.search.trusted.contains(&r.info_hash))
-                        || crate::search::live::match_tier(typed, &r.title).is_some())
+                !live
+                    || (!typed.is_empty()
+                        && ((exact && self.search.trusted.contains(&r.info_hash))
+                            || crate::search::live::match_tier(typed, &r.title).is_some()))
+            })
+            .filter(|r| {
+                let shown = self.search_config.nsfw || (!r.adult && !blocked);
+                hidden += usize::from(!shown);
+                shown
             })
             .cloned()
             .collect();
+        self.search.adult_hidden = hidden;
         self.select_search_row(0);
         self.resort_search_results();
         self.search
@@ -1246,6 +1285,23 @@ impl App {
             .and_then(|hash| self.search.results.iter().position(|r| r.info_hash == hash))
             .unwrap_or(0);
         self.select_search_row(row);
+    }
+
+    /// `n` in the results view: show or hide adult results.
+    pub fn toggle_nsfw(&mut self) {
+        let keep = self.selected_search_result().map(|r| r.info_hash.clone());
+        self.search_config.nsfw = !self.search_config.nsfw;
+        self.search.nsfw_unsaved = true;
+        self.refresh_search_view(keep);
+        // A query blocked while typing is sent once it is allowed.
+        if self.search_config.nsfw && self.mode == AppMode::Search {
+            self.search_input_changed();
+        }
+        self.set_info(if self.search_config.nsfw {
+            "NSFW results shown".to_string()
+        } else {
+            "NSFW results hidden".to_string()
+        });
     }
 
     /// The search buffer was edited: refilter at once, and in live mode
@@ -1447,7 +1503,14 @@ impl App {
         };
         let mut scored: Vec<(u32, &'static ActionInfo)> = ACTIONS
             .iter()
-            .filter(|a| a.in_palette && (a.scope == scope || a.scope == Scope::Global))
+            .filter(|a| {
+                a.in_palette
+                    && (a.scope == scope
+                        || a.scope == Scope::Global
+                        // A setting as much as a results action, so the
+                        // main screen offers it too.
+                        || (scope == Scope::Normal && a.id == Some(crate::actions::ActionId::ToggleNsfw)))
+            })
             .filter(|a| (a.available)(self))
             .filter_map(|a| {
                 fuzzy_score(self.palette.input.as_str(), tui_description(a)).map(|s| (s, a))
@@ -2645,6 +2708,7 @@ mod tests {
                 apibay: true,
                 torrents_csv: false,
             },
+            adult: false,
         }
     }
 
@@ -2670,6 +2734,7 @@ mod tests {
                 apibay: true,
                 torrents_csv: false,
             },
+            adult: false,
         }
     }
 

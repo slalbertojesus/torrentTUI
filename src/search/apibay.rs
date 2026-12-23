@@ -34,6 +34,8 @@ struct Entry {
     /// Unix seconds, as a string like every other field.
     #[serde(default)]
     added: String,
+    #[serde(default)]
+    category: String,
 }
 
 pub fn parse_response(body: &[u8]) -> Result<Vec<SearchResult>, String> {
@@ -55,8 +57,11 @@ pub fn parse_response(body: &[u8]) -> Result<Vec<SearchResult>, String> {
         let Some(info_hash) = super::normalize_info_hash(&entry.info_hash) else {
             continue;
         };
+        let title = super::clean_title(&entry.name);
         out.push(SearchResult {
-            title: super::clean_title(&entry.name),
+            adult: super::adult::adult_category(&entry.category)
+                || super::adult::adult_title(&title),
+            title,
             info_hash,
             size_bytes: entry.size.trim().parse::<u64>().ok(),
             seeders: entry.seeders.trim().parse::<u64>().unwrap_or(0),

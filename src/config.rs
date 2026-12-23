@@ -179,6 +179,10 @@ pub struct SearchConfig {
     /// after a short pause; `false` sends nothing until `Enter`.
     #[serde(default = "default_true")]
     pub live: bool,
+    /// Show adult (NSFW) results. Off by default; `n` in the results view
+    /// toggles and saves it.
+    #[serde(default)]
+    pub nsfw: bool,
 }
 
 /// The `[privacy]` section. Everything here is applied at session creation
@@ -490,6 +494,7 @@ impl Default for SearchConfig {
             timeout_secs: default_search_timeout_secs(),
             max_results: default_search_max_results(),
             live: true,
+            nsfw: false,
         }
     }
 }
@@ -590,6 +595,15 @@ impl Config {
     /// run is never written back along with a different change.
     pub fn save_sort(sort: &SortConfig, keys: &[&str]) -> Result<()> {
         save_sort_at(&Self::config_path(), sort, keys)
+    }
+
+    /// Persist the NSFW toggle, editing only `[search] nsfw`.
+    pub fn save_nsfw(nsfw: bool) -> Result<()> {
+        save_values_at(
+            &Self::config_path(),
+            "search",
+            &[("nsfw", toml_edit::Value::from(nsfw))],
+        )
     }
 }
 

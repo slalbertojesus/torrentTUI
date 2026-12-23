@@ -27,6 +27,7 @@
 | <kbd>s</kbd> | Open search |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move through results |
 | <kbd>Enter</kbd> | Go to the list, then <kbd>Enter</kbd> again to download |
+| <kbd>n</kbd> | Show or hide NSFW results (<kbd>Ctrl</kbd>+<kbd>N</kbd> while typing, also in the <kbd>:</kbd> palette) |
 | <kbd>Esc</kbd> | Back |
 
 > [!NOTE]
@@ -337,6 +338,11 @@ Press `s` and start typing (e.g. `arch linux iso`). Results appear as you
 type and are fuzzy-filtered on every keystroke (the indexers themselves match
 whole words, so a new word finds results once it is complete); `↑`/`↓` move and `Enter` goes
 to the list. Set `live = false` under `[search]` to search only on `Enter`.
+Adult results are hidden unless you turn them on with `n` (`Ctrl+N` while
+typing, or from the `:` palette). With it off,
+adult searches are not sent at all, and results are filtered by The Pirate
+Bay's categories and a large list of words. No list is complete, so some
+can still slip through.
 TorrentTUI queries two public indexer APIs — [apibay](https://apibay.org)
 (The Pirate Bay) and [torrents-csv](https://torrents-csv.com) — merges and
 dedups the results, and lists them by seeder count — press `Tab` to sort by
@@ -358,6 +364,7 @@ accounts, or API keys involved. Both providers can be toggled off in
 | `R` | Reverse sort order |
 | `s` | Edit the query (pre-filled) |
 | `r` | Retry the same query |
+| `n` / `Ctrl+N` | Show or hide adult (NSFW) results |
 | `Esc` / `q` | Back to the torrent list (results are kept) |
 
 #### Where do the magnet links come from?
@@ -510,6 +517,8 @@ enable_apibay = true          # The Pirate Bay JSON API (apibay.org), no auth
 enable_torrents_csv = true    # torrents-csv.com public API, no auth
 timeout_secs = 8              # per-provider HTTP timeout (clamped to 1-30)
 max_results = 50              # cap on merged results (clamped to 1-500)
+live = true                   # search while typing
+nsfw = false                  # show adult results (`n` toggles)
 
 [privacy]                     # all applied at startup; restart to change
 proxy_url = ""                # SOCKS5 proxy: "socks5://[user:pass@]host:port"

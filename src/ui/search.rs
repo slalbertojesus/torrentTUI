@@ -23,6 +23,20 @@ pub fn render_search_view(f: &mut Frame, area: Rect, app: &mut App) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.muted));
 
+    if app.search_blocked(shown_query(app)) {
+        let lines = vec![
+            Line::from("NSFW is off, so this search was not run."),
+            Line::from(""),
+            Line::from("Press n (Ctrl+N while typing) to turn it on."),
+        ];
+        let widget = Paragraph::new(lines)
+            .style(Style::default().fg(theme.muted))
+            .block(block)
+            .centered();
+        f.render_widget(widget, area);
+        return;
+    }
+
     // Live search also waits out the typing pause behind the spinner rather
     // than claiming "no results" for a query it has not sent yet.
     let waiting = app.search.due.is_some() && app.search.results.is_empty();
@@ -49,6 +63,12 @@ pub fn render_search_view(f: &mut Frame, area: Rect, app: &mut App) {
             let mut msg = format!("No results for \"{}\".", shown_query(app));
             if app.search_config.live {
                 msg.push_str(" Indexers match whole words.");
+            }
+            if app.search.adult_hidden > 0 {
+                msg = format!(
+                    "{} adult results hidden. Press n to show them.",
+                    app.search.adult_hidden
+                );
             }
             (
                 vec![Line::from(msg), Line::from(""), Line::from(EMPTY_HINTS)],
@@ -197,11 +217,19 @@ fn block_title(app: &App) -> String {
     } else {
         ""
     };
+    let nsfw = if app.search_config.nsfw {
+        " [NSFW on]".to_string()
+    } else if app.search.adult_hidden > 0 {
+        format!(" ({} adult hidden)", app.search.adult_hidden)
+    } else {
+        String::new()
+    };
     format!(
-        " Search: \"{}\" \u{2014} {} results{}{} ",
+        " Search: \"{}\" \u{2014} {} results{}{}{} ",
         shown_query(app),
         app.search.results.len(),
         note,
+        nsfw,
         more
     )
 }
@@ -238,6 +266,7 @@ mod tests {
             leechers: 0,
             added: None,
             source: SourceSet::default(),
+            adult: false,
         }
     }
 

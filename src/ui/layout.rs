@@ -152,7 +152,7 @@ pub fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
         AppMode::Filter => "Enter:apply  Esc:clear & close".to_string(),
         AppMode::ThrottleInput => "Enter:confirm  Esc:cancel".to_string(),
         AppMode::Search if app.search_config.live => {
-            "type to search  \u{2191}/\u{2193}:move  Enter:select  Esc:back".to_string()
+            "type to search  \u{2191}/\u{2193}:move  Enter:select  ^N:nsfw  Esc:back".to_string()
         }
         AppMode::Search => "Enter:search  Esc:back".to_string(),
         AppMode::SearchResults => {

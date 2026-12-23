@@ -1627,6 +1627,11 @@ async fn run_app(
                         // Whichever route changed a sort — its key, the
                         // palette, the add picker — it is saved here, once.
                         save_sort_if_changed(&mut app);
+                        if std::mem::take(&mut app.search.nsfw_unsaved) {
+                            if let Err(e) = config::Config::save_nsfw(app.search_config.nsfw) {
+                                app.set_error(format!("NSFW setting not saved: {e:#}"));
+                            }
+                        }
                         needs_render = true;
                     }
                     Some(Ok(Event::Paste(s))) if app.mode == AppMode::Input => {
@@ -2168,6 +2173,8 @@ fn handle_search_input_mode(
                 start_search(app, search_tx, search_client, false);
             }
         }
+        // A plain `n` is part of the query here.
+        KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_nsfw(),
         KeyCode::Down if app.search_config.live => app.search_next(),
         KeyCode::Up if app.search_config.live => app.search_previous(),
         _ => {
@@ -2209,6 +2216,7 @@ async fn handle_search_results_mode(
         // `r` is taken by retry in this view, so reverse lives on `R`.
         KeyCode::Char('R') => app.reverse_result_sort(),
         KeyCode::Char('r') => retry_search(app, search_tx, search_client),
+        KeyCode::Char('n') => app.toggle_nsfw(),
         KeyCode::Enter => download_selected_result(app, cmd_tx).await,
         KeyCode::Char('A') => pick_selected_result(app, cmd_tx).await,
         _ => {}
@@ -2699,6 +2707,7 @@ async fn execute_action(
         A::PickResult => pick_selected_result(app, cmd_tx).await,
         A::EditQuery => app.mode = AppMode::Search,
         A::RetrySearch => retry_search(app, search_tx, search_client),
+        A::ToggleNsfw => app.toggle_nsfw(),
         A::CycleResultSort => app.cycle_result_sort(),
         A::ReverseResultSort => app.reverse_result_sort(),
         A::SearchBack => app.mode = AppMode::Normal,
@@ -4301,6 +4310,7 @@ mod tests {
                 apibay: true,
                 torrents_csv: false,
             },
+            adult: false,
         }
     }
 
@@ -4435,6 +4445,65 @@ mod tests {
         found.broadened = true;
         app.apply_search_outcome(found);
         assert_eq!(shown(&app), ["Ubuntu"]);
+    }
+
+    #[test]
+    fn adult_results_are_hidden_until_nsfw_is_switched_on() {
+        for live in [true, false] {
+            let mut app = App::new();
+            app.search_config.live = live;
+            app.mode = AppMode::SearchResults;
+            app.search.input.set("show");
+            app.fire_search();
+            let mut adult = titled("Show parody", 'b');
+            adult.adult = true;
+            let found = answer(&app, vec![titled("Show", 'a'), adult]);
+            app.apply_search_outcome(found);
+            assert_eq!(shown(&app), ["Show"]);
+            assert_eq!(app.search.adult_hidden, 1);
+            app.toggle_nsfw();
+            assert_eq!(app.search.results.len(), 2);
+            app.toggle_nsfw();
+            assert_eq!(shown(&app), ["Show"]);
+        }
+    }
+
+    #[test]
+    fn nsfw_toggles_while_typing_and_from_the_main_palette() {
+        let (search_tx, _search_rx) = search_channel();
+        let mut app = App::new();
+        app.mode = AppMode::Search;
+        let ctrl_n = crossterm::event::KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        handle_search_input_mode(&mut app, ctrl_n, &search_tx, &mut None);
+        assert!(app.search_config.nsfw && app.search.nsfw_unsaved);
+        assert!(app.search.input.as_str().is_empty());
+
+        app.mode = AppMode::Normal;
+        app.open_palette();
+        app.palette_paste("nsfw");
+        assert!(app
+            .palette_matches()
+            .iter()
+            .any(|a| a.id == Some(crate::actions::ActionId::ToggleNsfw)));
+    }
+
+    #[test]
+    fn adult_searches_are_never_sent_while_nsfw_is_off() {
+        let (search_tx, _search_rx) = search_channel();
+        let mut app = App::new();
+        app.mode = AppMode::Search;
+        app.search.input.set("porn");
+        // No runtime here, so spawning a request would panic.
+        assert!(!fire_request(
+            &mut app,
+            &search_tx,
+            &mut offline_client(),
+            false
+        ));
+        assert!(!app.search.in_flight);
+        assert!(app.search.query.is_empty());
+        app.toggle_nsfw();
+        assert!(app.search.due.is_some(), "allowed now, so it is scheduled");
     }
 
     #[test]

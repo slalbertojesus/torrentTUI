@@ -54,6 +54,7 @@ pub enum ActionId {
     PickResult,
     EditQuery,
     RetrySearch,
+    ToggleNsfw,
     CycleResultSort,
     ReverseResultSort,
     SearchBack,
@@ -528,6 +529,18 @@ pub const ACTIONS: &[ActionInfo] = &[
         available: can_retry_search,
     },
     ActionInfo {
+        id: Some(ActionId::ToggleNsfw),
+        scope: Scope::SearchResults,
+        section: Section::Search,
+        keys: "`n` / `Ctrl+N`",
+        description: "Show or hide adult (NSFW) results",
+        short: None,
+        hint: Some("n:nsfw"),
+        hint_when_empty: false,
+        in_palette: true,
+        available: always,
+    },
+    ActionInfo {
         id: Some(ActionId::SearchBack),
         scope: Scope::SearchResults,
         section: Section::Search,
@@ -761,7 +774,7 @@ mod tests {
         let search = hint_line(Scope::SearchResults, false);
         assert_eq!(
             search,
-            "Enter:download  j/k:navigate  Tab:sort  s:edit query  r:retry  Esc:back"
+            "Enter:download  j/k:navigate  Tab:sort  s:edit query  r:retry  n:nsfw  Esc:back"
         );
     }
 
