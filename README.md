@@ -1,14 +1,15 @@
 # TorrentTUI
 
-<h3 align="center">🔎 This fork: search as you type</h3>
+<h3 align="center">🔎 This fork: search as you type, NSFW filtered</h3>
 
 <p align="center">
-  Press <kbd>s</kbd>, start typing, and watch the results narrow with every keystroke.
+  Press <kbd>s</kbd>, start typing, and watch the results narrow with every keystroke. Adult content stays hidden unless you ask for it.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/search-live-brightgreen" alt="Live search">
   <img src="https://img.shields.io/badge/matching-fuzzy-blueviolet" alt="Fuzzy matching">
+  <img src="https://img.shields.io/badge/NSFW-off%20by%20default-orange" alt="NSFW off by default">
   <a href="https://github.com/thijsvos/torrentTUI"><img src="https://img.shields.io/badge/fork%20of-thijsvos%2FtorrentTUI-lightgrey?logo=github" alt="Fork of thijsvos/torrentTUI"></a>
 </p>
 
@@ -21,6 +22,7 @@
 | **Searching** | Type the whole query, press <kbd>Enter</kbd> | Results appear when you pause typing |
 | **Narrowing** | Edit the query and search again | Fuzzy filter on every keystroke |
 | **Picking** | After the search finishes | <kbd>↑</kbd> <kbd>↓</kbd> while still typing |
+| **Adult content** | Shown with everything else | Hidden unless you turn it on |
 
 | Key | Action |
 |---|---|
@@ -30,10 +32,20 @@
 | <kbd>n</kbd> | Show or hide NSFW results (<kbd>Ctrl</kbd>+<kbd>N</kbd> while typing, also in the <kbd>:</kbd> palette) |
 | <kbd>Esc</kbd> | Back |
 
+#### 🔞 NSFW filter
+
+On by default, and your choice is remembered.
+
+- Adult searches are not sent to the indexers at all.
+- Results are filtered by The Pirate Bay's adult categories and a large word list, including spellings like `p0rn`.
+- Toggle it with <kbd>n</kbd> in the results, <kbd>Ctrl</kbd>+<kbd>N</kbd> while typing, or `nsfw` in the <kbd>:</kbd> palette. In the config it is `nsfw = true` under `[search]`.
+
+No word list is complete: some results can slip through, and a few ordinary titles may be hidden. The results header shows how many.
+
 > [!NOTE]
 > The indexers match whole words, so a new word finds results once it is complete. Partly typed queries are sent each time you pause; set `live = false` under `[search]` to send only on <kbd>Enter</kbd>.
 
-Everything else works as in the original, by [@thijsvos](https://github.com/thijsvos). The badges and release downloads below are the original project's and do not include live search.
+Everything else works as in the original, by [@thijsvos](https://github.com/thijsvos). The badges and release downloads below are the original project's and do not include these changes.
 
 ---
 
