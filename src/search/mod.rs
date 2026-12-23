@@ -16,6 +16,7 @@
 //! label, and the other provider's results still render.
 
 pub mod apibay;
+pub mod live;
 pub mod torrents_csv;
 
 use std::collections::hash_map::Entry;
@@ -114,6 +115,9 @@ pub struct SearchOutcome {
     /// error strings embed the full request URL, and search terms stay out of
     /// the status bar and the warn-level log by design.
     pub provider_errors: Vec<String>,
+    /// The query itself found nothing, so these are for a shorter one and
+    /// still need filtering against what was typed.
+    pub broadened: bool,
 }
 
 /// Fire-and-forget: spawns the provider fan-out and sends one outcome. A
@@ -126,7 +130,13 @@ pub fn spawn_search(
     tx: mpsc::Sender<SearchOutcome>,
 ) {
     tokio::spawn(async move {
-        let outcome = run_search(&client, &config, &query, generation).await;
+        let mut outcome = run_search(&client, &config, &query, generation).await;
+        if config.live && outcome.results.is_empty() && outcome.provider_errors.is_empty() {
+            if let Some(broader) = live::broader_query(&query) {
+                outcome = run_search(&client, &config, &broader, generation).await;
+                outcome.broadened = true;
+            }
+        }
         let _ = tx.send(outcome).await;
     });
 }
@@ -182,6 +192,7 @@ async fn run_search(
         generation,
         results: merge_and_rank(lists, config.max_results.clamp(1, 500)),
         provider_errors,
+        broadened: false,
     }
 }
 

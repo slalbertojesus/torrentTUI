@@ -306,6 +306,13 @@ pub struct SearchState {
     /// rapid double-presses in the window before the first state push land on
     /// the engine's `AlreadyManaged` reply instead.
     pub added: HashSet<String>,
+    /// Live search: every result seen this session, filtered into `results`.
+    pub pool: Vec<SearchResult>,
+    /// Hashes the providers returned for `query`, shown while the buffer
+    /// still says `query` even if the local matcher would not pick them.
+    pub trusted: HashSet<String>,
+    /// Live search: when to query the providers, if typing stays paused.
+    pub due: Option<Instant>,
 }
 
 impl SearchState {
@@ -325,6 +332,9 @@ impl SearchState {
             sort_column: ResultSortColumn::Seeders,
             sort_reversed: false,
             added: HashSet::new(),
+            pool: Vec::new(),
+            trusted: HashSet::new(),
+            due: None,
         }
     }
 }
@@ -1170,18 +1180,91 @@ impl App {
             return false;
         }
         self.search.in_flight = false;
-        self.search.results = outcome.results;
         self.search.provider_errors = outcome.provider_errors;
         self.search.searched_once = true;
-        // Fresh results honor the session's sticky sort, and the cursor
-        // starts at the top of the *sorted* list rather than following
-        // whatever the previous selection was.
-        self.resort_search_results();
-        self.search.selected = 0;
-        let mut table_state = TableState::default();
-        table_state.select(Some(0));
-        self.search.table_state = table_state;
+        if self.search_config.live {
+            // Results can land under the cursor: stay on the row the user is
+            // on, unless they are still typing and have not moved off the top.
+            let keep = (self.mode != AppMode::Search || self.search.selected > 0)
+                .then(|| self.selected_search_result().map(|r| r.info_hash.clone()))
+                .flatten();
+            self.search.trusted = if outcome.broadened {
+                HashSet::new()
+            } else {
+                outcome
+                    .results
+                    .iter()
+                    .map(|r| r.info_hash.clone())
+                    .collect()
+            };
+            let pool = std::mem::take(&mut self.search.pool);
+            self.search.pool = crate::search::merge_and_rank(
+                vec![outcome.results, pool],
+                crate::search::live::MAX_POOL,
+            );
+            self.refresh_search_view(keep);
+        } else {
+            self.search.results = outcome.results;
+            // Fresh results honor the session's sticky sort, and the cursor
+            // starts at the top of the *sorted* list rather than following
+            // whatever the previous selection was.
+            self.resort_search_results();
+            self.select_search_row(0);
+        }
         self.in_search_view()
+    }
+
+    fn select_search_row(&mut self, row: usize) {
+        self.search.selected = row;
+        let mut table_state = TableState::default();
+        table_state.select(Some(row));
+        self.search.table_state = table_state;
+    }
+
+    /// Live search: rebuild `results` from the pool for the current buffer,
+    /// putting the cursor on `keep` if it is still listed, else on top.
+    fn refresh_search_view(&mut self, keep: Option<String>) {
+        let typed = self.search.input.as_str().trim();
+        let exact = typed == self.search.query;
+        self.search.results = self
+            .search
+            .pool
+            .iter()
+            .filter(|r| {
+                !typed.is_empty()
+                    && ((exact && self.search.trusted.contains(&r.info_hash))
+                        || crate::search::live::match_tier(typed, &r.title).is_some())
+            })
+            .cloned()
+            .collect();
+        self.select_search_row(0);
+        self.resort_search_results();
+        self.search
+            .results
+            .truncate(self.search_config.max_results.clamp(1, 500));
+        let row = keep
+            .and_then(|hash| self.search.results.iter().position(|r| r.info_hash == hash))
+            .unwrap_or(0);
+        self.select_search_row(row);
+    }
+
+    /// The search buffer was edited: refilter at once, and in live mode
+    /// schedule a provider query for when typing pauses.
+    pub fn search_input_changed(&mut self) {
+        if !self.search_config.live {
+            return;
+        }
+        self.refresh_search_view(None);
+        let typed = self.search.input.as_str().trim();
+        let wanted = typed.chars().count() >= crate::search::live::MIN_LIVE_CHARS
+            && typed != self.search.query;
+        self.search.due = wanted.then(|| Instant::now() + crate::search::live::DEBOUNCE);
+    }
+
+    /// Whether the table is covered by the spinner, so its rows can't be
+    /// acted on. Live search keeps showing rows while it fetches more.
+    pub fn search_results_hidden(&self) -> bool {
+        self.search.in_flight && (!self.search_config.live || self.search.results.is_empty())
     }
 
     /// Effective sort direction of the results table, for the header arrow:
@@ -1197,7 +1280,7 @@ impl App {
     /// silently mutate the sticky sort with zero visible feedback and the
     /// landing results would arrive ordered by a column never visibly chosen.
     fn result_sort_locked(&self) -> bool {
-        self.search.in_flight || self.search.results.is_empty()
+        self.search_results_hidden() || self.search.results.is_empty()
     }
 
     /// `Tab` in the results view: next column, landing in that column's
@@ -1247,6 +1330,13 @@ impl App {
             // whichever direction the column sorts in.
             ord.then_with(|| natural_cmp(&a.title, &b.title))
         });
+        if self.search_config.live {
+            // Best matches first; the sort above holds within each group.
+            let typed = self.search.input.as_str().trim();
+            self.search.results.sort_by_cached_key(|r| {
+                crate::search::live::match_tier(typed, &r.title).unwrap_or(2)
+            });
+        }
         if let Some(hash) = anchor {
             if let Some(pos) = self.search.results.iter().position(|r| r.info_hash == hash) {
                 self.search.selected = pos;
@@ -2563,6 +2653,7 @@ mod tests {
             generation,
             results,
             provider_errors: Vec::new(),
+            broadened: false,
         }
     }
 
@@ -2675,6 +2766,7 @@ mod tests {
         // the spinner hides the table (or with nothing to sort) Tab/R must
         // not silently mutate the sticky sort.
         let mut app = app_with_sortable_results();
+        app.search_config.live = false;
         app.search.in_flight = true;
         app.cycle_result_sort();
         app.reverse_result_sort();
@@ -2731,6 +2823,7 @@ mod tests {
     #[test]
     fn fire_search_ignores_empty_and_whitespace_queries() {
         let mut app = App::new();
+        app.search_config.live = false;
         assert!(app.fire_search().is_none());
         app.search.input.set("   ");
         assert!(app.fire_search().is_none());
@@ -3063,6 +3156,7 @@ mod tests {
             generation: 0,
             results: Vec::new(),
             provider_errors: Vec::new(),
+            broadened: false,
         };
         assert!(app.apply_search_outcome(outcome));
     }

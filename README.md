@@ -297,8 +297,11 @@ app from all of them.
 
 ### Search
 
-Press `s`, type what you're looking for (e.g. `arch linux iso`), and hit
-`Enter`. TorrentTUI queries two public indexer APIs — [apibay](https://apibay.org)
+Press `s` and start typing (e.g. `arch linux iso`). Results appear as you
+type and are fuzzy-filtered on every keystroke (the indexers themselves match
+whole words, so a new word finds results once it is complete); `↑`/`↓` move and `Enter` goes
+to the list. Set `live = false` under `[search]` to search only on `Enter`.
+TorrentTUI queries two public indexer APIs — [apibay](https://apibay.org)
 (The Pirate Bay) and [torrents-csv](https://torrents-csv.com) — merges and
 dedups the results, and lists them by seeder count — press `Tab` to sort by
 size, title, leechers, or age (newest first) instead; the order you pick is
@@ -701,7 +704,7 @@ A few defaults worth knowing:
 - **UPnP is off by default.** Enabling it (`network.enable_upnp = true`) opens an external port via your router and exposes you to peers outside your LAN.
 - **No background process without an explicit action.** `q` and `Ctrl+C` stop the engine. Only `Ctrl+D` leaves anything running, it always asks for confirmation first (regardless of `confirm_on_quit`), and it tells you the pid and how to stop it. `torrenttui --status` answers "is anything running?" at any time without starting anything. See [Background sessions](#background-sessions).
 - **No telemetry.** TorrentTUI makes no outbound connections except to BitTorrent peers, trackers, (if DHT is enabled) the DHT network, and — only when you submit a search — the search providers below.
-- **Search queries go to the indexers you enable.** Pressing `Enter` on a search sends the query text (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org` and/or `torrents-csv.com`. No request is made until you submit a search, and either provider can be disabled in `[search]`; disabling both turns the feature off entirely. Queries are not written to the log at the default filter. When `privacy.proxy_url` is set, these queries also go through the proxy.
+- **Search queries go to the indexers you enable.** Searching sends the query text, including partly typed queries each time you pause (only on `Enter` with `live = false`) (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org` and/or `torrents-csv.com`. No request is made until you type a search, and either provider can be disabled in `[search]`; disabling both turns the feature off entirely. Queries are not written to the log at the default filter. When `privacy.proxy_url` is set, these queries also go through the proxy.
 - **Notifications.** Control characters are stripped from torrent names at the engine boundary, and names are additionally Pango-escaped before reaching the Linux notification daemon. macOS plays a sound instead of sending a notification, so no name leaves the process there. Disable entirely with `ui.enable_notifications = false`.
 - **HTTP streaming API is loopback-only and authenticated.** The embedded API used for the `s` stream keybinding binds to `127.0.0.1:0`, is mounted read-only, and requires HTTP basic auth with a random password generated per run. The credentials ride in the stream URL handed to your media player, which means they are visible in that process's argv while it runs. Changing `network.http_api_bind` to a routable interface sends those credentials over plaintext HTTP — do this only on a trusted LAN.
 

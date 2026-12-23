@@ -23,9 +23,12 @@ pub fn render_search_view(f: &mut Frame, area: Rect, app: &mut App) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.muted));
 
-    if app.search.in_flight {
+    // Live search also waits out the typing pause behind the spinner rather
+    // than claiming "no results" for a query it has not sent yet.
+    let waiting = app.search.due.is_some() && app.search.results.is_empty();
+    if app.search_results_hidden() || waiting {
         let spinner = SPINNER_FRAMES[app.spinner_tick];
-        let msg = format!("{} Searching for \"{}\"...", spinner, app.search.query);
+        let msg = format!("{} Searching for \"{}\"...", spinner, shown_query(app));
         let widget = Paragraph::new(Line::from(vec![Span::styled(
             msg,
             Style::default().fg(theme.accent),
@@ -43,7 +46,10 @@ pub fn render_search_view(f: &mut Frame, area: Rect, app: &mut App) {
         // search has fired (run_app's render dispatch falls back to the
         // torrent table before then).
         let (lines, style) = if app.search.provider_errors.is_empty() {
-            let msg = format!("No results for \"{}\".", app.search.query);
+            let mut msg = format!("No results for \"{}\".", shown_query(app));
+            if app.search_config.live {
+                msg.push_str(" Indexers match whole words.");
+            }
             (
                 vec![Line::from(msg), Line::from(""), Line::from(EMPTY_HINTS)],
                 Style::default().fg(theme.muted),
@@ -178,7 +184,7 @@ fn format_age(added: Option<u64>, now: u64) -> String {
 /// The block title carries the query, the count, and any partial-failure note
 /// so a degraded search is visibly degraded without blocking anything.
 fn block_title(app: &App) -> String {
-    if app.search.in_flight || !app.search.searched_once {
+    if app.search_results_hidden() || (!app.search.searched_once && app.search.results.is_empty()) {
         return " Search ".to_string();
     }
     let note = if app.search.provider_errors.is_empty() || app.search.results.is_empty() {
@@ -186,12 +192,28 @@ fn block_title(app: &App) -> String {
     } else {
         format!(" ({})", app.search.provider_errors.join(", "))
     };
+    let more = if app.search.in_flight {
+        " (searching\u{2026})"
+    } else {
+        ""
+    };
     format!(
-        " Search: \"{}\" \u{2014} {} results{} ",
-        app.search.query,
+        " Search: \"{}\" \u{2014} {} results{}{} ",
+        shown_query(app),
         app.search.results.len(),
-        note
+        note,
+        more
     )
+}
+
+/// The query the rows on screen answer: the buffer when live search filters
+/// by it, else the last one sent.
+fn shown_query(app: &App) -> &str {
+    if app.search_config.live && !app.search.input.as_str().trim().is_empty() {
+        app.search.input.as_str().trim()
+    } else {
+        &app.search.query
+    }
 }
 
 #[cfg(test)]

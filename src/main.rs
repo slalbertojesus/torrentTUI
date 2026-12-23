@@ -1372,7 +1372,11 @@ async fn run_app(
                         ui::search::render_search_view(f, chunks[1], &mut app);
                         app.table_area = None;
                     }
-                    AppMode::Search if app.search.searched_once || app.search.in_flight => {
+                    AppMode::Search
+                        if app.search.searched_once
+                            || app.search.in_flight
+                            || app.search.due.is_some() =>
+                    {
                         ui::search::render_search_view(f, chunks[1], &mut app);
                         app.table_area = None;
                     }
@@ -1517,7 +1521,19 @@ async fn run_app(
             };
         }
 
+        let search_due = app.search.due;
         tokio::select! {
+            () = tokio::time::sleep_until(search_due.unwrap_or_else(std::time::Instant::now).into()),
+                if search_due.is_some() =>
+            {
+                // Silent when search is switched off: Enter reports that,
+                // and an error here would cover the bar being typed in.
+                if app.search_config.enable_apibay || app.search_config.enable_torrents_csv {
+                    fire_request(&mut app, &search_tx, &mut search_client, false);
+                }
+                app.search.due = None;
+                needs_render = true;
+            }
             event = event_stream.next() => {
                 match event {
                     Some(Ok(Event::Key(key))) => {
@@ -1631,6 +1647,7 @@ async fn run_app(
                     Some(Ok(Event::Paste(s))) if app.mode == AppMode::Search => {
                         // Same filter+cap as typing — the field owns both.
                         app.search.input.insert_str(&s);
+                        app.search_input_changed();
                         needs_render = true;
                     }
                     Some(Ok(Event::Paste(s))) if app.mode == AppMode::AddPicker => {
@@ -2068,9 +2085,22 @@ fn start_search(
     search_client: &mut Option<reqwest::Client>,
     retry: bool,
 ) {
+    if fire_request(app, search_tx, search_client, retry) {
+        app.mode = AppMode::SearchResults;
+    }
+}
+
+/// Spawn the provider query without changing mode; `false` if none was sent.
+fn fire_request(
+    app: &mut App,
+    search_tx: &mpsc::Sender<search::SearchOutcome>,
+    search_client: &mut Option<reqwest::Client>,
+    retry: bool,
+) -> bool {
+    app.search.due = None;
     if !app.search_config.enable_apibay && !app.search_config.enable_torrents_csv {
         app.set_error("All search providers are disabled in config".to_string());
-        return;
+        return false;
     }
     if search_client.is_none() {
         match build_search_client(&app.search_config, app.search_proxy_url.as_deref()) {
@@ -2078,12 +2108,12 @@ fn start_search(
             Err(e) => {
                 tracing::debug!("search client build failed: {e}");
                 app.set_error("Search unavailable: could not initialize HTTP client".to_string());
-                return;
+                return false;
             }
         }
     }
     let Some(client) = search_client.clone() else {
-        return;
+        return false;
     };
     let fired = if retry {
         app.refire_search()
@@ -2091,7 +2121,7 @@ fn start_search(
         app.fire_search()
     };
     let Some((query, generation)) = fired else {
-        return; // empty query: silent no-op, stay where we are
+        return false; // empty query: silent no-op, stay where we are
     };
     search::spawn_search(
         query,
@@ -2100,7 +2130,7 @@ fn start_search(
         app.search_config.clone(),
         search_tx.clone(),
     );
-    app.mode = AppMode::SearchResults;
+    true
 }
 
 /// Keys while typing a search query. Sync — spawning the search task doesn't
@@ -2115,6 +2145,10 @@ fn handle_search_input_mode(
         KeyCode::Esc => {
             // One level shallower: back to the results if any exist (or are on
             // the way), otherwise out to Normal. Never cancels a flight.
+            // A query still waiting out the typing pause goes now.
+            if app.search.due.is_some() {
+                fire_request(app, search_tx, search_client, false);
+            }
             app.mode = if app.search.searched_once || app.search.in_flight {
                 AppMode::SearchResults
             } else {
@@ -2122,10 +2156,26 @@ fn handle_search_input_mode(
             };
         }
         KeyCode::Enter => {
-            start_search(app, search_tx, search_client, false);
+            // Live search has usually fetched this already: just move to
+            // the list, keeping the highlighted row.
+            let fetched = app.search_config.live
+                && app.search.input.as_str().trim() == app.search.query
+                && (app.search.in_flight || !app.search.results.is_empty());
+            if fetched {
+                app.search.due = None;
+                app.mode = AppMode::SearchResults;
+            } else {
+                start_search(app, search_tx, search_client, false);
+            }
         }
+        KeyCode::Down if app.search_config.live => app.search_next(),
+        KeyCode::Up if app.search_config.live => app.search_previous(),
         _ => {
+            let before = app.search.input.as_str().to_string();
             app.search.input.handle_key(key);
+            if app.search.input.as_str() != before {
+                app.search_input_changed();
+            }
         }
     }
 }
@@ -2179,7 +2229,7 @@ fn retry_search(
 /// with the reason already on the status bar. Shared by Enter and `A`, so
 /// both refuse the same things.
 fn selected_result_magnet(app: &mut App) -> Option<(String, String, String)> {
-    if app.search.in_flight {
+    if app.search_results_hidden() {
         return None;
     }
     // Borrow-scope the read like handle_stream_keypress does.
@@ -4110,6 +4160,7 @@ mod tests {
         let mut client = None;
         let mut iw = InputWidget::new();
         let mut app = App::new();
+        app.search_config.live = false;
         app.mode = AppMode::SearchResults;
         app.search.searched_once = true;
         app.search.query = "q".to_string();
@@ -4292,6 +4343,107 @@ mod tests {
         assert_eq!(app.mode, AppMode::SearchResults);
         assert!(app.search.in_flight);
         assert_eq!(app.search.generation, 1);
+    }
+
+    fn titled(title: &str, hash_digit: char) -> search::SearchResult {
+        search::SearchResult {
+            title: title.to_string(),
+            info_hash: hash_digit.to_string().repeat(40),
+            ..search_result_fixture()
+        }
+    }
+
+    fn answer(app: &App, results: Vec<search::SearchResult>) -> search::SearchOutcome {
+        search::SearchOutcome {
+            generation: app.search.generation,
+            results,
+            provider_errors: Vec::new(),
+            broadened: false,
+        }
+    }
+
+    fn shown(app: &App) -> Vec<&str> {
+        app.search
+            .results
+            .iter()
+            .map(|r| r.title.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn live_search_filters_as_you_type_and_enter_keeps_the_row() {
+        let (search_tx, _search_rx) = search_channel();
+        let mut client = offline_client();
+        let mut app = App::new();
+        app.mode = AppMode::Search;
+        let mut press =
+            |app: &mut App, code| handle_search_input_mode(app, key(code), &search_tx, &mut client);
+        for c in "ub".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        assert!(app.search.due.is_none(), "too short to send");
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.search.due.is_some());
+
+        assert!(fire_request(
+            &mut app,
+            &search_tx,
+            &mut offline_client(),
+            false
+        ));
+        assert_eq!(app.mode, AppMode::Search, "typing is not interrupted");
+        let found = answer(
+            &app,
+            vec![titled("Ubuntu server", 'a'), titled("Ubuntu desktop", 'b')],
+        );
+        app.apply_search_outcome(found);
+        assert_eq!(app.search.results.len(), 2);
+
+        for c in "ntu desk".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(shown(&app), ["Ubuntu desktop"]);
+        for _ in 0..5 {
+            press(&mut app, KeyCode::Backspace);
+        }
+        press(&mut app, KeyCode::Down);
+        let picked = app.selected_search_result().map(|r| r.info_hash.clone());
+        app.search.query = "ubuntu".to_string();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.mode, AppMode::SearchResults);
+        assert_eq!(app.search.generation, 1, "nothing refetched");
+
+        // A late answer that sorts above must not move the cursor.
+        let mut better = titled("Ubuntu studio", 'c');
+        better.seeders = 999;
+        let late = answer(&app, vec![better]);
+        app.apply_search_outcome(late);
+        assert_eq!(app.search.results.len(), 3);
+        assert_eq!(
+            app.selected_search_result().map(|r| r.info_hash.clone()),
+            picked
+        );
+    }
+
+    #[test]
+    fn broadened_answers_are_filtered_by_what_was_typed() {
+        let mut app = App::new();
+        app.mode = AppMode::Search;
+        app.search.input.set("ubunt");
+        app.fire_search();
+        let mut found = answer(&app, vec![titled("Ubuntu", 'a'), titled("Ubu Roi", 'b')]);
+        found.broadened = true;
+        app.apply_search_outcome(found);
+        assert_eq!(shown(&app), ["Ubuntu"]);
+    }
+
+    #[test]
+    fn with_live_off_typing_sends_and_filters_nothing() {
+        let mut app = App::new();
+        app.search_config.live = false;
+        app.search.input.set("arch");
+        app.search_input_changed();
+        assert!(app.search.due.is_none());
     }
 
     #[tokio::test]
@@ -4555,6 +4707,7 @@ mod tests {
         let (search_tx, _search_rx) = search_channel();
         let mut client = None;
         let mut app = App::new();
+        app.search_config.live = false;
         app.mode = AppMode::SearchResults;
         app.search.results = vec![search_result_fixture()];
         app.search.in_flight = true;

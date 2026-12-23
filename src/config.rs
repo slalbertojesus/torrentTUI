@@ -161,8 +161,7 @@ pub struct PlayerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchConfig {
     /// Query The Pirate Bay's public JSON API (apibay.org). No account or API
-    /// key involved; only the search text is sent, and only when the user
-    /// submits a search.
+    /// key involved; only the search text is sent (see `live` for when).
     #[serde(default = "default_true")]
     pub enable_apibay: bool,
     /// Query the torrents-csv.com public API. Same privacy posture as apibay.
@@ -176,6 +175,10 @@ pub struct SearchConfig {
     /// use.
     #[serde(default = "default_search_max_results")]
     pub max_results: usize,
+    /// Search while typing. The partly typed query is sent to the providers
+    /// after a short pause; `false` sends nothing until `Enter`.
+    #[serde(default = "default_true")]
+    pub live: bool,
 }
 
 /// The `[privacy]` section. Everything here is applied at session creation
@@ -486,6 +489,7 @@ impl Default for SearchConfig {
             enable_torrents_csv: true,
             timeout_secs: default_search_timeout_secs(),
             max_results: default_search_max_results(),
+            live: true,
         }
     }
 }

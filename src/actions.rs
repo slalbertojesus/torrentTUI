@@ -125,7 +125,7 @@ fn on_files_tab_with_files(app: &App) -> bool {
         && app.selected_torrent().is_some_and(|t| !t.files.is_empty())
 }
 fn has_search_result(app: &App) -> bool {
-    app.selected_search_result().is_some() && !app.search.in_flight
+    app.selected_search_result().is_some() && !app.search_results_hidden()
 }
 fn can_retry_search(app: &App) -> bool {
     !app.search.in_flight && !app.search.query.is_empty()
