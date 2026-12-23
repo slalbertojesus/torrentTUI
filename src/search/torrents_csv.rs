@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use super::{SearchResult, SourceSet};
+use super::{Provider, SearchResult, SourceSet};
 
 const SEARCH_URL: &str = "https://torrents-csv.com/service/search";
 
@@ -64,10 +64,7 @@ pub fn parse_response(body: &[u8]) -> Result<Vec<SearchResult>, String> {
             seeders: entry.seeders,
             leechers: entry.leechers,
             added: super::listing_time(entry.created_unix.as_u64()),
-            source: SourceSet {
-                apibay: false,
-                torrents_csv: true,
-            },
+            source: SourceSet::of(Provider::TorrentsCsv),
         });
     }
     Ok(out)
@@ -98,8 +95,8 @@ mod tests {
         assert_eq!(results[0].size_bytes, Some(20501290));
         assert_eq!(results[0].seeders, 9);
         assert_eq!(results[0].added, Some(1609604656));
-        assert!(results[0].source.torrents_csv);
-        assert!(!results[0].source.apibay);
+        assert!(results[0].source.contains(Provider::TorrentsCsv));
+        assert!(!results[0].source.contains(Provider::Apibay));
     }
 
     #[test]

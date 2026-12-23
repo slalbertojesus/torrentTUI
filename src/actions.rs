@@ -55,6 +55,7 @@ pub enum ActionId {
     EditQuery,
     RetrySearch,
     ToggleNsfw,
+    CycleCategory,
     CycleResultSort,
     ReverseResultSort,
     SearchBack,
@@ -541,6 +542,18 @@ pub const ACTIONS: &[ActionInfo] = &[
         available: always,
     },
     ActionInfo {
+        id: Some(ActionId::CycleCategory),
+        scope: Scope::SearchResults,
+        section: Section::Search,
+        keys: "`c` / `Ctrl+T`",
+        description: "Switch category (All → Ebooks → Audiobooks)",
+        short: None,
+        hint: Some("c:category"),
+        hint_when_empty: false,
+        in_palette: true,
+        available: always,
+    },
+    ActionInfo {
         id: Some(ActionId::SearchBack),
         scope: Scope::SearchResults,
         section: Section::Search,
@@ -774,7 +787,7 @@ mod tests {
         let search = hint_line(Scope::SearchResults, false);
         assert_eq!(
             search,
-            "Enter:download  j/k:navigate  Tab:sort  s:edit query  r:retry  n:nsfw  Esc:back"
+            "Enter:download  j/k:navigate  Tab:sort  s:edit query  r:retry  n:nsfw  c:category  Esc:back"
         );
     }
 

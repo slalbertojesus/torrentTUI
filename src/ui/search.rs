@@ -205,7 +205,10 @@ fn format_age(added: Option<u64>, now: u64) -> String {
 /// so a degraded search is visibly degraded without blocking anything.
 fn block_title(app: &App) -> String {
     if app.search_results_hidden() || (!app.search.searched_once && app.search.results.is_empty()) {
-        return " Search ".to_string();
+        return match app.search_config.category {
+            crate::config::Category::All => " Search ".to_string(),
+            category => format!(" Search {} ", category.label()),
+        };
     }
     let note = if app.search.provider_errors.is_empty() || app.search.results.is_empty() {
         String::new()
@@ -224,8 +227,12 @@ fn block_title(app: &App) -> String {
     } else {
         String::new()
     };
+    let category = match app.search_config.category {
+        crate::config::Category::All => String::new(),
+        category => format!(" {}", category.label()),
+    };
     format!(
-        " Search: \"{}\" \u{2014} {} results{}{}{} ",
+        " Search{category}: \"{}\" \u{2014} {} results{}{}{} ",
         shown_query(app),
         app.search.results.len(),
         note,
@@ -338,7 +345,7 @@ mod tests {
         let mut r = result();
         r.title = "Some.Show.S01E01.1080p".to_string();
         r.added = Some(unix_now() - 3 * 86_400);
-        r.source.apibay = true;
+        r.source = SourceSet::of(crate::search::Provider::Apibay);
         let mut app = app_with_results(vec![r]);
         app.search.sort_column = crate::app::ResultSortColumn::Age;
         let mut terminal = Terminal::new(TestBackend::new(80, 6)).unwrap();

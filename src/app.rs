@@ -1287,6 +1287,27 @@ impl App {
         self.select_search_row(row);
     }
 
+    /// Move to the next category, dropping everything from the old one,
+    /// including a request still in flight.
+    pub fn cycle_category(&mut self) {
+        self.search_config.category = self.search_config.category.next();
+        self.search.generation += 1;
+        self.search.in_flight = false;
+        self.search.due = None;
+        self.search.searched_once = false;
+        self.search.query.clear();
+        self.search.pool.clear();
+        self.search.trusted.clear();
+        self.search.results.clear();
+        self.search.provider_errors.clear();
+        self.search.adult_hidden = 0;
+        self.select_search_row(0);
+        self.set_info(format!(
+            "Searching: {}",
+            self.search_config.category.label()
+        ));
+    }
+
     /// `n` in the results view: show or hide adult results.
     pub fn toggle_nsfw(&mut self) {
         let keep = self.selected_search_result().map(|r| r.info_hash.clone());
@@ -2704,10 +2725,7 @@ mod tests {
             seeders,
             leechers: 0,
             added: None,
-            source: crate::search::SourceSet {
-                apibay: true,
-                torrents_csv: false,
-            },
+            source: crate::search::SourceSet::of(crate::search::Provider::Apibay),
             adult: false,
         }
     }
@@ -2730,10 +2748,7 @@ mod tests {
             seeders,
             leechers: l,
             added: None,
-            source: crate::search::SourceSet {
-                apibay: true,
-                torrents_csv: false,
-            },
+            source: crate::search::SourceSet::of(crate::search::Provider::Apibay),
             adult: false,
         }
     }

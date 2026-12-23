@@ -1,6 +1,6 @@
 # TorrentTUI
 
-<h3 align="center">🔎 This fork: search as you type, NSFW filtered</h3>
+<h3 align="center">🔎 This fork: search as you type, more sources, NSFW filtered</h3>
 
 <p align="center">
   Press <kbd>s</kbd>, start typing, and watch the results narrow with every keystroke. Adult content stays hidden unless you ask for it.
@@ -23,6 +23,8 @@
 | **Narrowing** | Edit the query and search again | Fuzzy filter on every keystroke |
 | **Picking** | After the search finishes | <kbd>↑</kbd> <kbd>↓</kbd> while still typing |
 | **Adult content** | Shown with everything else | Hidden unless you turn it on |
+| **Sources** | The Pirate Bay, torrents-csv | Six more (below) |
+| **Books** | Mixed in with everything | Ebooks and Audiobooks categories |
 
 | Key | Action |
 |---|---|
@@ -30,7 +32,16 @@
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move through results |
 | <kbd>Enter</kbd> | Go to the list, then <kbd>Enter</kbd> again to download |
 | <kbd>n</kbd> | Show or hide NSFW results (<kbd>Ctrl</kbd>+<kbd>N</kbd> while typing, also in the <kbd>:</kbd> palette) |
+| <kbd>c</kbd> | Switch between All, Ebooks and Audiobooks (<kbd>Ctrl</kbd>+<kbd>T</kbd> while typing) |
 | <kbd>Esc</kbd> | Back |
+
+#### 🌐 More sources
+
+Added: [Knaben](https://knaben.org) (also matches partial words), Nyaa (anime), YTS (movies), a TorrentGalaxy mirror, LimeTorrents, and Bitsearch (off by default, as it allows 200 requests a day). Each has its own `enable_...` setting under `[search]`, and each one you leave on receives your search text.
+
+Checked on 2026-12-23: for the top hits of three searches, the engine fetched the torrent file for 118 of 127 across the eight sources. Some took a second try of up to 4 minutes, so a slow "Resolving" is worth waiting on. Internet Archive and LibriVox were tried and left out (0 of 4), as was TorrentDownloads (1 of 4).
+
+Press <kbd>c</kbd> for Ebooks or Audiobooks. Those ask only The Pirate Bay, Knaben and, for ebooks, Nyaa.
 
 #### 🔞 NSFW filter
 
@@ -43,7 +54,7 @@ On by default, and your choice is remembered.
 No word list is complete: some results can slip through, and a few ordinary titles may be hidden. The results header shows how many.
 
 > [!NOTE]
-> The indexers match whole words, so a new word finds results once it is complete. Partly typed queries are sent each time you pause; set `live = false` under `[search]` to send only on <kbd>Enter</kbd>.
+> Most indexers match whole words, so from them a new word finds results once it is complete. Partly typed queries are sent each time you pause; set `live = false` under `[search]` to send only on <kbd>Enter</kbd>.
 
 Everything else works as in the original, by [@thijsvos](https://github.com/thijsvos). The badges and release downloads below are the original project's and do not include these changes.
 
@@ -377,6 +388,7 @@ accounts, or API keys involved. Both providers can be toggled off in
 | `s` | Edit the query (pre-filled) |
 | `r` | Retry the same query |
 | `n` / `Ctrl+N` | Show or hide adult (NSFW) results |
+| `c` / `Ctrl+T` | Switch category (All → Ebooks → Audiobooks) |
 | `Esc` / `q` | Back to the torrent list (results are kept) |
 
 #### Where do the magnet links come from?
@@ -527,6 +539,12 @@ args = []                     # extra args inserted before the URL
 [search]
 enable_apibay = true          # The Pirate Bay JSON API (apibay.org), no auth
 enable_torrents_csv = true    # torrents-csv.com public API, no auth
+enable_knaben = true          # knaben.org aggregator API, no auth
+enable_nyaa = true            # nyaa.si, anime
+enable_bitsearch = false      # bitsearch.eu, limited to 200 requests a day
+enable_yts = true             # YTS, movies
+enable_torrentgalaxy = true   # torrentgalaxy.one mirror
+enable_limetorrents = true    # LimeTorrents
 timeout_secs = 8              # per-provider HTTP timeout (clamped to 1-30)
 max_results = 50              # cap on merged results (clamped to 1-500)
 live = true                   # search while typing
@@ -761,7 +779,7 @@ A few defaults worth knowing:
 - **UPnP is off by default.** Enabling it (`network.enable_upnp = true`) opens an external port via your router and exposes you to peers outside your LAN.
 - **No background process without an explicit action.** `q` and `Ctrl+C` stop the engine. Only `Ctrl+D` leaves anything running, it always asks for confirmation first (regardless of `confirm_on_quit`), and it tells you the pid and how to stop it. `torrenttui --status` answers "is anything running?" at any time without starting anything. See [Background sessions](#background-sessions).
 - **No telemetry.** TorrentTUI makes no outbound connections except to BitTorrent peers, trackers, (if DHT is enabled) the DHT network, and — only when you submit a search — the search providers below.
-- **Search queries go to the indexers you enable.** Searching sends the query text, including partly typed queries each time you pause (only on `Enter` with `live = false`) (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org` and/or `torrents-csv.com`. No request is made until you type a search, and either provider can be disabled in `[search]`; disabling both turns the feature off entirely. Queries are not written to the log at the default filter. When `privacy.proxy_url` is set, these queries also go through the proxy.
+- **Search queries go to the indexers you enable.** Searching sends the query text, including partly typed queries each time you pause (only on `Enter` with `live = false`) (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org`, `torrents-csv.com`, `api.knaben.org`, `nyaa.si`, `bitsearch.eu` (off by default), `movies-api.accel.li` (YTS), `torrentgalaxy.one` and/or `limetorrents.fun`. No request is made until you type a search, and each provider can be disabled in `[search]`; disabling all of them turns the feature off entirely. Queries are not written to the log at the default filter. When `privacy.proxy_url` is set, these queries also go through the proxy.
 - **Notifications.** Control characters are stripped from torrent names at the engine boundary, and names are additionally Pango-escaped before reaching the Linux notification daemon. macOS plays a sound instead of sending a notification, so no name leaves the process there. Disable entirely with `ui.enable_notifications = false`.
 - **HTTP streaming API is loopback-only and authenticated.** The embedded API used for the `s` stream keybinding binds to `127.0.0.1:0`, is mounted read-only, and requires HTTP basic auth with a random password generated per run. The credentials ride in the stream URL handed to your media player, which means they are visible in that process's argv while it runs. Changing `network.http_api_bind` to a routable interface sends those credentials over plaintext HTTP — do this only on a trusted LAN.
 

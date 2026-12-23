@@ -17,14 +17,21 @@
 
 pub mod adult;
 pub mod apibay;
+pub mod bitsearch;
+pub mod knaben;
+pub mod lime;
 pub mod live;
+pub mod nyaa;
+mod rss;
+pub mod tgx;
 pub mod torrents_csv;
+pub mod yts;
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::config::SearchConfig;
+use crate::config::{Category, SearchConfig};
 use tokio::sync::mpsc;
 
 /// Per-provider response body cap. Real responses are well under 100 KB; a
@@ -54,27 +61,143 @@ const TRACKERS: &[&str] = &[
     "https://t.213891.xyz:443/announce",
 ];
 
-/// Which indexers produced a result. A set rather than an enum so a row
-/// deduped across both providers can say so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SourceSet {
-    pub apibay: bool,
-    pub torrents_csv: bool,
+/// An indexer. Each one here has been seen to return hashes whose torrent
+/// files could actually be fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    Apibay,
+    TorrentsCsv,
+    Knaben,
+    Nyaa,
+    Bitsearch,
+    Yts,
+    TorrentGalaxy,
+    Lime,
 }
 
+impl Provider {
+    pub const ALL: [Provider; 8] = [
+        Provider::Apibay,
+        Provider::TorrentsCsv,
+        Provider::Knaben,
+        Provider::Nyaa,
+        Provider::Bitsearch,
+        Provider::Yts,
+        Provider::TorrentGalaxy,
+        Provider::Lime,
+    ];
+
+    /// Name used in failure notes.
+    fn name(self) -> &'static str {
+        match self {
+            Provider::Apibay => "apibay",
+            Provider::TorrentsCsv => "torrents-csv",
+            Provider::Knaben => "knaben",
+            Provider::Nyaa => "nyaa",
+            Provider::Bitsearch => "bitsearch",
+            Provider::Yts => "yts",
+            Provider::TorrentGalaxy => "torrentgalaxy",
+            Provider::Lime => "limetorrents",
+        }
+    }
+
+    /// Name in the results table's source column.
+    fn short(self) -> &'static str {
+        match self {
+            Provider::Apibay => "TPB",
+            Provider::TorrentsCsv => "tcsv",
+            Provider::Knaben => "knab",
+            Provider::Nyaa => "nyaa",
+            Provider::Bitsearch => "bits",
+            Provider::Yts => "YTS",
+            Provider::TorrentGalaxy => "TGx",
+            Provider::Lime => "lime",
+        }
+    }
+
+    /// Whether it is switched on and able to answer the current category.
+    pub fn enabled(self, config: &SearchConfig) -> bool {
+        let all = config.category == Category::All;
+        match self {
+            Provider::Apibay => config.enable_apibay,
+            Provider::Knaben => config.enable_knaben,
+            // Nyaa has a literature category but none for audiobooks.
+            Provider::Nyaa => config.enable_nyaa && config.category != Category::Audiobooks,
+            // The rest have no usable book categories.
+            Provider::TorrentsCsv => config.enable_torrents_csv && all,
+            Provider::Bitsearch => config.enable_bitsearch && all,
+            Provider::Yts => config.enable_yts && all,
+            Provider::TorrentGalaxy => config.enable_torrentgalaxy && all,
+            Provider::Lime => config.enable_limetorrents && all,
+        }
+    }
+
+    fn request(
+        self,
+        client: &reqwest::Client,
+        config: &SearchConfig,
+        query: &str,
+    ) -> reqwest::RequestBuilder {
+        let category = config.category;
+        let request = match self {
+            Provider::Apibay => client.get(apibay::search_url(query, category)),
+            Provider::TorrentsCsv => client.get(torrents_csv::search_url(query)),
+            Provider::Knaben => client.post(knaben::SEARCH_URL).json(&knaben::request_body(
+                query,
+                category,
+                config.nsfw,
+            )),
+            Provider::Nyaa => client.get(nyaa::search_url(query, category)),
+            Provider::Bitsearch => client.get(bitsearch::search_url(query)),
+            Provider::Yts => client.get(yts::search_url(query)),
+            Provider::TorrentGalaxy => client.get(tgx::search_url(query)),
+            Provider::Lime => client.get(lime::search_url(query)),
+        };
+        // Some indexers turn away requests with no User-Agent.
+        request.header(reqwest::header::USER_AGENT, "torrenttui")
+    }
+
+    fn parse(self, body: &[u8]) -> Result<Vec<SearchResult>, String> {
+        match self {
+            Provider::Apibay => apibay::parse_response(body),
+            Provider::TorrentsCsv => torrents_csv::parse_response(body),
+            Provider::Knaben => knaben::parse_response(body),
+            Provider::Nyaa => nyaa::parse_response(body),
+            Provider::Bitsearch => bitsearch::parse_response(body),
+            Provider::Yts => yts::parse_response(body),
+            Provider::TorrentGalaxy => tgx::parse_response(body),
+            Provider::Lime => lime::parse_response(body),
+        }
+    }
+}
+
+/// Which indexers produced a result, so a row deduped across several can say
+/// so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SourceSet(u16);
+
 impl SourceSet {
+    pub fn of(provider: Provider) -> Self {
+        SourceSet(1 << provider as u16)
+    }
+
+    pub fn contains(self, provider: Provider) -> bool {
+        self.0 & Self::of(provider).0 != 0
+    }
+
     pub fn label(self) -> &'static str {
-        match (self.apibay, self.torrents_csv) {
-            (true, true) => "both",
-            (true, false) => "TPB",
-            (false, true) => "tcsv",
-            (false, false) => "?",
+        match self.0.count_ones() {
+            0 => "?",
+            1 => Provider::ALL
+                .into_iter()
+                .find(|&p| self.contains(p))
+                .map_or("?", Provider::short),
+            _ => "multi",
         }
     }
 
     fn merge(&mut self, other: SourceSet) {
-        self.apibay |= other.apibay;
-        self.torrents_csv |= other.torrents_csv;
+        self.0 |= other.0;
     }
 }
 
@@ -153,35 +276,20 @@ async fn run_search(
     // One aggregated send rather than per-provider streaming: progressive
     // arrival would re-sort the table under the user's cursor, and total
     // latency is already bounded by the client timeout.
-    let apibay_fut = async {
-        if !config.enable_apibay {
-            return None;
-        }
-        Some(
-            match fetch_capped(client, &apibay::search_url(query)).await {
-                Ok(body) => apibay::parse_response(&body).map_err(|e| format!("apibay: {e}")),
-                Err(e) => Err(format!("apibay: {e}")),
-            },
-        )
-    };
-    let tcsv_fut = async {
-        if !config.enable_torrents_csv {
-            return None;
-        }
-        Some(
-            match fetch_capped(client, &torrents_csv::search_url(query)).await {
-                Ok(body) => {
-                    torrents_csv::parse_response(&body).map_err(|e| format!("torrents-csv: {e}"))
-                }
-                Err(e) => Err(format!("torrents-csv: {e}")),
-            },
-        )
-    };
-    let (apibay_res, tcsv_res) = tokio::join!(apibay_fut, tcsv_fut);
+    let requests =
+        Provider::ALL
+            .into_iter()
+            .filter(|p| p.enabled(config))
+            .map(|provider| async move {
+                fetch_capped(provider.request(client, config, query))
+                    .await
+                    .and_then(|body| provider.parse(&body))
+                    .map_err(|e| format!("{}: {e}", provider.name()))
+            });
 
     let mut lists = Vec::new();
     let mut provider_errors = Vec::new();
-    for res in [apibay_res, tcsv_res].into_iter().flatten() {
+    for res in futures::future::join_all(requests).await {
         match res {
             Ok(list) => lists.push(list),
             Err(label) => {
@@ -201,13 +309,13 @@ async fn run_search(
     }
 }
 
-/// GET `url` and read the body through a size cap. The cap has to precede
+/// Send `request` and read the body through a size cap. The cap has to precede
 /// buffering — `content_length` is absent under chunked encoding, so
 /// `bytes()`/`json()` would buffer unboundedly first. Errors are short labels
 /// safe for the status bar; reqwest's own Display embeds the full URL
 /// including the query, which must not reach the UI or the warn-level log.
-async fn fetch_capped(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let mut resp = client.get(url).send().await.map_err(|e| {
+async fn fetch_capped(request: reqwest::RequestBuilder) -> Result<Vec<u8>, String> {
+    let mut resp = request.send().await.map_err(|e| {
         if e.is_timeout() {
             "timed out".to_string()
         } else if e.is_connect() {
@@ -411,14 +519,8 @@ mod tests {
 
     #[test]
     fn merge_dedups_across_providers_keeping_best_numbers() {
-        let apibay = SourceSet {
-            apibay: true,
-            ..Default::default()
-        };
-        let tcsv = SourceSet {
-            torrents_csv: true,
-            ..Default::default()
-        };
+        let apibay = SourceSet::of(Provider::Apibay);
+        let tcsv = SourceSet::of(Provider::TorrentsCsv);
         let mut a = result(HASH_A, 5, apibay);
         a.size_bytes = None;
         let mut b = result(HASH_A, 9, tcsv);
@@ -429,7 +531,7 @@ mod tests {
         assert_eq!(merged[0].seeders, 9);
         assert_eq!(merged[0].leechers, 3);
         assert_eq!(merged[0].size_bytes, Some(700));
-        assert_eq!(merged[0].source.label(), "both");
+        assert_eq!(merged[0].source.label(), "multi");
     }
 
     #[test]
@@ -456,10 +558,7 @@ mod tests {
 
     #[test]
     fn merge_sorts_by_seeders_desc_and_caps() {
-        let src = SourceSet {
-            apibay: true,
-            ..Default::default()
-        };
+        let src = SourceSet::of(Provider::Apibay);
         let list = vec![result(HASH_A, 1, src), result(HASH_B, 10, src)];
         let merged = merge_and_rank(vec![list.clone()], 50);
         assert_eq!(merged[0].info_hash, HASH_B);
@@ -474,11 +573,30 @@ mod tests {
 
     #[test]
     fn source_set_labels() {
-        let both = SourceSet {
-            apibay: true,
-            torrents_csv: true,
+        let mut set = SourceSet::default();
+        assert_eq!(set.label(), "?");
+        set.merge(SourceSet::of(Provider::Lime));
+        assert_eq!(set.label(), "lime");
+        set.merge(SourceSet::of(Provider::Yts));
+        assert_eq!(set.label(), "multi");
+    }
+
+    #[test]
+    fn book_categories_only_ask_providers_that_have_them() {
+        let mut config = SearchConfig {
+            enable_bitsearch: true,
+            ..SearchConfig::default()
         };
-        assert_eq!(both.label(), "both");
-        assert_eq!(SourceSet::default().label(), "?");
+        let asked = |c: &SearchConfig| -> Vec<Provider> {
+            Provider::ALL.into_iter().filter(|p| p.enabled(c)).collect()
+        };
+        assert_eq!(asked(&config), Provider::ALL);
+        config.category = Category::Ebooks;
+        assert_eq!(
+            asked(&config),
+            [Provider::Apibay, Provider::Knaben, Provider::Nyaa]
+        );
+        config.category = Category::Audiobooks;
+        assert_eq!(asked(&config), [Provider::Apibay, Provider::Knaben]);
     }
 }

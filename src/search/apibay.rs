@@ -7,12 +7,18 @@
 
 use serde::Deserialize;
 
-use super::{SearchResult, SourceSet};
+use super::{Provider, SearchResult, SourceSet};
+use crate::config::Category;
 
 const SEARCH_URL: &str = "https://apibay.org/q.php";
 
-pub fn search_url(query: &str) -> String {
-    format!("{}?q={}&cat=0", SEARCH_URL, super::encode_query(query))
+pub fn search_url(query: &str, category: Category) -> String {
+    let cat = match category {
+        Category::All => 0,
+        Category::Ebooks => 601,
+        Category::Audiobooks => 102,
+    };
+    format!("{}?q={}&cat={cat}", SEARCH_URL, super::encode_query(query))
 }
 
 /// The subset of apibay's fields we read; serde ignores the rest (`num_files`,
@@ -67,10 +73,7 @@ pub fn parse_response(body: &[u8]) -> Result<Vec<SearchResult>, String> {
             seeders: entry.seeders.trim().parse::<u64>().unwrap_or(0),
             leechers: entry.leechers.trim().parse::<u64>().unwrap_or(0),
             added: super::listing_time(entry.added.trim().parse::<u64>().ok()),
-            source: SourceSet {
-                apibay: true,
-                torrents_csv: false,
-            },
+            source: SourceSet::of(Provider::Apibay),
         });
     }
     Ok(out)
@@ -105,8 +108,8 @@ mod tests {
         assert_eq!(results[1].leechers, 2);
         assert_eq!(results[0].added, Some(1455746145));
         assert_eq!(results[1].added, Some(1609604656));
-        assert!(results[0].source.apibay);
-        assert!(!results[0].source.torrents_csv);
+        assert!(results[0].source.contains(Provider::Apibay));
+        assert!(!results[0].source.contains(Provider::TorrentsCsv));
     }
 
     #[test]
@@ -176,8 +179,10 @@ mod tests {
     #[test]
     fn search_url_encodes_the_query() {
         assert_eq!(
-            search_url("arch linux iso"),
+            search_url("arch linux iso", Category::All),
             "https://apibay.org/q.php?q=arch%20linux%20iso&cat=0"
         );
+        assert!(search_url("x", Category::Ebooks).ends_with("&cat=601"));
+        assert!(search_url("x", Category::Audiobooks).ends_with("&cat=102"));
     }
 }

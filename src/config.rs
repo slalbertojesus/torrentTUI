@@ -167,6 +167,26 @@ pub struct SearchConfig {
     /// Query the torrents-csv.com public API. Same privacy posture as apibay.
     #[serde(default = "default_true")]
     pub enable_torrents_csv: bool,
+    /// Query the knaben.org API, which aggregates several indexers and matches
+    /// partial words. Same privacy posture as apibay.
+    #[serde(default = "default_true")]
+    pub enable_knaben: bool,
+    /// nyaa.si: anime and related, through its RSS search.
+    #[serde(default = "default_true")]
+    pub enable_nyaa: bool,
+    /// bitsearch.eu. Off by default: its free tier allows 200 requests a day,
+    /// which search-as-you-type uses up quickly.
+    #[serde(default)]
+    pub enable_bitsearch: bool,
+    /// YTS: movies only.
+    #[serde(default = "default_true")]
+    pub enable_yts: bool,
+    /// torrentgalaxy.one, a mirror of the original TorrentGalaxy.
+    #[serde(default = "default_true")]
+    pub enable_torrentgalaxy: bool,
+    /// LimeTorrents, through its RSS search.
+    #[serde(default = "default_true")]
+    pub enable_limetorrents: bool,
     /// Per-provider HTTP timeout. Clamped to 1-30 s at use, like
     /// `refresh_rate_ms`, so out-of-range values parse and are quietly bounded.
     #[serde(default = "default_search_timeout_secs")]
@@ -183,6 +203,44 @@ pub struct SearchConfig {
     /// toggles and saves it.
     #[serde(default)]
     pub nsfw: bool,
+    /// What to search for. Switched from the search view and not saved.
+    #[serde(skip)]
+    pub category: Category,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Category {
+    #[default]
+    All,
+    Ebooks,
+    Audiobooks,
+}
+
+impl Category {
+    pub fn next(self) -> Self {
+        match self {
+            Category::All => Category::Ebooks,
+            Category::Ebooks => Category::Audiobooks,
+            Category::Audiobooks => Category::All,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::All => "All",
+            Category::Ebooks => "Ebooks",
+            Category::Audiobooks => "Audiobooks",
+        }
+    }
+}
+
+impl SearchConfig {
+    /// Whether any enabled provider can answer the current category.
+    pub fn any_provider(&self) -> bool {
+        crate::search::Provider::ALL
+            .into_iter()
+            .any(|p| p.enabled(self))
+    }
 }
 
 /// The `[privacy]` section. Everything here is applied at session creation
@@ -491,10 +549,17 @@ impl Default for SearchConfig {
         Self {
             enable_apibay: true,
             enable_torrents_csv: true,
+            enable_knaben: true,
+            enable_nyaa: true,
+            enable_bitsearch: false,
+            enable_yts: true,
+            enable_torrentgalaxy: true,
+            enable_limetorrents: true,
             timeout_secs: default_search_timeout_secs(),
             max_results: default_search_max_results(),
             live: true,
             nsfw: false,
+            category: Category::All,
         }
     }
 }

@@ -1528,7 +1528,7 @@ async fn run_app(
             {
                 // Silent when search is switched off: Enter reports that,
                 // and an error here would cover the bar being typed in.
-                if app.search_config.enable_apibay || app.search_config.enable_torrents_csv {
+                if app.search_config.any_provider() {
                     fire_request(&mut app, &search_tx, &mut search_client, false);
                 }
                 app.search.due = None;
@@ -2095,6 +2095,18 @@ fn start_search(
     }
 }
 
+/// Switch All / Ebooks / Audiobooks and ask again in the new category.
+fn cycle_category(
+    app: &mut App,
+    search_tx: &mpsc::Sender<search::SearchOutcome>,
+    search_client: &mut Option<reqwest::Client>,
+) {
+    app.cycle_category();
+    if !app.search.input.as_str().trim().is_empty() {
+        fire_request(app, search_tx, search_client, false);
+    }
+}
+
 /// Spawn the provider query without changing mode; `false` if none was sent.
 fn fire_request(
     app: &mut App,
@@ -2103,8 +2115,12 @@ fn fire_request(
     retry: bool,
 ) -> bool {
     app.search.due = None;
-    if !app.search_config.enable_apibay && !app.search_config.enable_torrents_csv {
-        app.set_error("All search providers are disabled in config".to_string());
+    if !app.search_config.any_provider() {
+        app.set_error(if app.search_config.category == config::Category::All {
+            "All search providers are disabled in config".to_string()
+        } else {
+            "No enabled search provider covers this category".to_string()
+        });
         return false;
     }
     if search_client.is_none() {
@@ -2173,6 +2189,9 @@ fn handle_search_input_mode(
                 start_search(app, search_tx, search_client, false);
             }
         }
+        KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            cycle_category(app, search_tx, search_client)
+        }
         // A plain `n` is part of the query here.
         KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => app.toggle_nsfw(),
         KeyCode::Down if app.search_config.live => app.search_next(),
@@ -2217,6 +2236,7 @@ async fn handle_search_results_mode(
         KeyCode::Char('R') => app.reverse_result_sort(),
         KeyCode::Char('r') => retry_search(app, search_tx, search_client),
         KeyCode::Char('n') => app.toggle_nsfw(),
+        KeyCode::Char('c') => cycle_category(app, search_tx, search_client),
         KeyCode::Enter => download_selected_result(app, cmd_tx).await,
         KeyCode::Char('A') => pick_selected_result(app, cmd_tx).await,
         _ => {}
@@ -2708,6 +2728,7 @@ async fn execute_action(
         A::EditQuery => app.mode = AppMode::Search,
         A::RetrySearch => retry_search(app, search_tx, search_client),
         A::ToggleNsfw => app.toggle_nsfw(),
+        A::CycleCategory => cycle_category(app, search_tx, search_client),
         A::CycleResultSort => app.cycle_result_sort(),
         A::ReverseResultSort => app.reverse_result_sort(),
         A::SearchBack => app.mode = AppMode::Normal,
@@ -4306,10 +4327,7 @@ mod tests {
             seeders: 12,
             leechers: 1,
             added: Some(1_455_746_145),
-            source: search::SourceSet {
-                apibay: true,
-                torrents_csv: false,
-            },
+            source: search::SourceSet::of(search::Provider::Apibay),
             adult: false,
         }
     }
@@ -4549,6 +4567,11 @@ mod tests {
         let mut app = App::new();
         app.search_config.enable_apibay = false;
         app.search_config.enable_torrents_csv = false;
+        app.search_config.enable_knaben = false;
+        app.search_config.enable_nyaa = false;
+        app.search_config.enable_yts = false;
+        app.search_config.enable_torrentgalaxy = false;
+        app.search_config.enable_limetorrents = false;
         app.mode = AppMode::Search;
         app.search.input.set("arch");
         handle_search_input_mode(&mut app, key(KeyCode::Enter), &search_tx, &mut client);
