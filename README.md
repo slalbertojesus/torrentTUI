@@ -2,6 +2,10 @@
 
 > **This fork** of [thijsvos/torrentTUI](https://github.com/thijsvos/torrentTUI) adds search-as-you-type. It is a BitTorrent client that runs in the terminal: press `s` and start typing, and results from public indexers appear and are fuzzy-filtered on each keystroke. Pick one with `↑`/`↓` and `Enter`, press `Enter` again, and it downloads. Magnet links, `.torrent` files, streaming while downloading, speed limits and background sessions work as in the original. The badges and release downloads below are the original project's and do not include this change.
 
+<p align="center">
+  <img src="assets/live-search.gif" width="100%" alt="Search-as-you-type: results for &quot;sopranos&quot; appear while typing, narrow as more is typed, and the arrow keys and Enter pick a row">
+</p>
+
 A terminal-based BitTorrent client built with Rust, ratatui, and librqbit.
 
 [![CI](https://github.com/thijsvos/torrentTUI/actions/workflows/ci.yml/badge.svg)](https://github.com/thijsvos/torrentTUI/actions/workflows/ci.yml)
