@@ -1,10 +1,40 @@
 # TorrentTUI
 
-> **This fork** of [thijsvos/torrentTUI](https://github.com/thijsvos/torrentTUI) adds search-as-you-type. It is a BitTorrent client that runs in the terminal: press `s` and start typing, and results from public indexers appear and are fuzzy-filtered on each keystroke. Pick one with `↑`/`↓` and `Enter`, press `Enter` again, and it downloads. Magnet links, `.torrent` files, streaming while downloading, speed limits and background sessions work as in the original. The badges and release downloads below are the original project's and do not include this change.
+<h3 align="center">🔎 This fork: search as you type</h3>
+
+<p align="center">
+  Press <kbd>s</kbd>, start typing, and watch the results narrow with every keystroke.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/search-live-brightgreen" alt="Live search">
+  <img src="https://img.shields.io/badge/matching-fuzzy-blueviolet" alt="Fuzzy matching">
+  <a href="https://github.com/thijsvos/torrentTUI"><img src="https://img.shields.io/badge/fork%20of-thijsvos%2FtorrentTUI-lightgrey?logo=github" alt="Fork of thijsvos/torrentTUI"></a>
+</p>
 
 <p align="center">
   <img src="assets/live-search.gif" width="100%" alt="Search-as-you-type: results for &quot;sopranos&quot; appear while typing, narrow as more is typed, and the arrow keys and Enter pick a row">
 </p>
+
+| | Original | This fork |
+|---|---|---|
+| **Searching** | Type the whole query, press <kbd>Enter</kbd> | Results appear when you pause typing |
+| **Narrowing** | Edit the query and search again | Fuzzy filter on every keystroke |
+| **Picking** | After the search finishes | <kbd>↑</kbd> <kbd>↓</kbd> while still typing |
+
+| Key | Action |
+|---|---|
+| <kbd>s</kbd> | Open search |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move through results |
+| <kbd>Enter</kbd> | Go to the list, then <kbd>Enter</kbd> again to download |
+| <kbd>Esc</kbd> | Back |
+
+> [!NOTE]
+> The indexers match whole words, so a new word finds results once it is complete. Partly typed queries are sent each time you pause; set `live = false` under `[search]` to send only on <kbd>Enter</kbd>.
+
+Everything else works as in the original, by [@thijsvos](https://github.com/thijsvos). The badges and release downloads below are the original project's and do not include live search.
+
+---
 
 A terminal-based BitTorrent client built with Rust, ratatui, and librqbit.
 
