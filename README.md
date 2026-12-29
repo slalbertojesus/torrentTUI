@@ -1,6 +1,6 @@
 # TorrentTUI
 
-<h3 align="center">🔎 This fork: search as you type, more sources, NSFW filtered</h3>
+<h3 align="center">🔎 This fork: search as you type, autocomplete, "did you mean", more sources, NSFW filtered</h3>
 
 <p align="center">
   Press <kbd>s</kbd>, start typing, and watch the results narrow with every keystroke. Adult content stays hidden unless you ask for it.
@@ -21,6 +21,8 @@
 |---|---|---|
 | **Searching** | Type the whole query, press <kbd>Enter</kbd> | Results appear when you pause typing |
 | **Narrowing** | Edit the query and search again | Fuzzy filter on every keystroke |
+| **Autocomplete** | None | The rest of your query in grey, <kbd>Tab</kbd> takes it |
+| **Typos** | No results | "Did you mean" suggests a correction |
 | **Picking** | After the search finishes | <kbd>↑</kbd> <kbd>↓</kbd> while still typing |
 | **Adult content** | Shown with everything else | Hidden unless you turn it on |
 | **Sources** | The Pirate Bay, torrents-csv | Six more (below) |
@@ -29,6 +31,8 @@
 | Key | Action |
 |---|---|
 | <kbd>s</kbd> | Open search |
+| <kbd>Tab</kbd> | Take the grey autocomplete while typing |
+| <kbd>m</kbd> | Search the "did you mean" suggestion |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move through results |
 | <kbd>Enter</kbd> | Go to the list, then <kbd>Enter</kbd> again to download |
 | <kbd>n</kbd> | Show or hide NSFW results (<kbd>Ctrl</kbd>+<kbd>N</kbd> while typing, also in the <kbd>:</kbd> palette) |
