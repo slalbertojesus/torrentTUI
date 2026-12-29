@@ -56,6 +56,8 @@ pub enum ActionId {
     RetrySearch,
     ToggleNsfw,
     CycleCategory,
+    DidYouMean,
+    ClearSearchHistory,
     CycleResultSort,
     ReverseResultSort,
     SearchBack,
@@ -129,6 +131,14 @@ fn on_files_tab_with_files(app: &App) -> bool {
 fn has_search_result(app: &App) -> bool {
     app.selected_search_result().is_some() && !app.search_results_hidden()
 }
+fn has_suggestion(app: &App) -> bool {
+    app.did_you_mean().is_some()
+}
+
+fn has_search_history(app: &App) -> bool {
+    !app.search.history.list().is_empty()
+}
+
 fn can_retry_search(app: &App) -> bool {
     !app.search.in_flight && !app.search.query.is_empty()
 }
@@ -552,6 +562,30 @@ pub const ACTIONS: &[ActionInfo] = &[
         hint_when_empty: false,
         in_palette: true,
         available: always,
+    },
+    ActionInfo {
+        id: Some(ActionId::DidYouMean),
+        scope: Scope::SearchResults,
+        section: Section::Search,
+        keys: "`m`",
+        description: "Search the \"did you mean\" suggestion",
+        short: None,
+        hint: None,
+        hint_when_empty: false,
+        in_palette: true,
+        available: has_suggestion,
+    },
+    ActionInfo {
+        id: Some(ActionId::ClearSearchHistory),
+        scope: Scope::SearchResults,
+        section: Section::Search,
+        keys: "`:`",
+        description: "Clear search history",
+        short: None,
+        hint: None,
+        hint_when_empty: false,
+        in_palette: true,
+        available: has_search_history,
     },
     ActionInfo {
         id: Some(ActionId::SearchBack),

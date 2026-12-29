@@ -203,6 +203,12 @@ pub struct SearchConfig {
     /// toggles and saves it.
     #[serde(default)]
     pub nsfw: bool,
+    /// Remember searches on disk and offer them as autocomplete.
+    #[serde(default = "default_true")]
+    pub history: bool,
+    /// When a search finds little, send it to Wikipedia for a "did you mean".
+    #[serde(default = "default_true")]
+    pub spelling: bool,
     /// What to search for. Switched from the search view and not saved.
     #[serde(skip)]
     pub category: Category,
@@ -559,6 +565,8 @@ impl Default for SearchConfig {
             max_results: default_search_max_results(),
             live: true,
             nsfw: false,
+            history: true,
+            spelling: true,
             category: Category::All,
         }
     }

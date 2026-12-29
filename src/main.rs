@@ -35,6 +35,7 @@ mod opener;
 mod player;
 mod recent_dirs;
 mod search;
+mod search_history;
 mod sorting;
 mod theme;
 mod types;
@@ -1141,6 +1142,7 @@ async fn run_app(
     // folders onto this, and must not do it to a relative one twice.
     app.download_dir = add_picker::absolute_dir(&config.general.download_dir);
     app.recent_dirs = recent_dirs::RecentDirs::load(session_dir);
+    app.search.history = search_history::SearchHistory::load(session_dir);
     // An unknown id in the config falls back to `system` (see `theme::by_name`),
     // so a stale or hand-edited value never stops the app from starting.
     app.set_theme(&config.ui.theme);
@@ -1173,6 +1175,7 @@ async fn run_app(
     // App drops anything from a superseded query, so depth just needs to hold
     // a small backlog of stale sends.
     let (search_tx, mut search_rx) = mpsc::channel::<search::SearchOutcome>(4);
+    let (spelling_tx, mut spelling_rx) = mpsc::channel::<search::spelling::Spelling>(4);
     // Built lazily on the first search so an unused feature costs nothing at
     // startup; a failed build surfaces as a status-bar error and the next
     // search attempt retries it.
@@ -1442,7 +1445,14 @@ async fn run_app(
                     // build failure) mean the search cannot proceed, and the
                     // status bar is the only widget that renders them.
                     AppMode::Search if app.error_message.is_none() => {
-                        ui::layout::render_search_bar(f, chunks[2], &app.search.input, app.theme);
+                        let ghost = app.search_completion();
+                        ui::layout::render_search_bar(
+                            f,
+                            chunks[2],
+                            &app.search.input,
+                            ghost.as_deref(),
+                            app.theme,
+                        );
                     }
                     _ => {
                         ui::layout::render_status_bar(f, chunks[2], &app);
@@ -1519,6 +1529,13 @@ async fn run_app(
             } else {
                 Ok(AppExit::Quit)
             };
+        }
+
+        // A search client exists by the time there is a query to correct.
+        if let Some(client) = &search_client {
+            if let Some(query) = app.spelling_due() {
+                search::spelling::spawn(query, client.clone(), spelling_tx.clone());
+            }
         }
 
         let search_due = app.search.due;
@@ -1627,6 +1644,11 @@ async fn run_app(
                         // Whichever route changed a sort — its key, the
                         // palette, the add picker — it is saved here, once.
                         save_sort_if_changed(&mut app);
+                        if std::mem::take(&mut app.search.history_unsaved) {
+                            if let Err(e) = app.search.history.save() {
+                                tracing::debug!("search history not saved: {e}");
+                            }
+                        }
                         if std::mem::take(&mut app.search.nsfw_unsaved) {
                             if let Err(e) = config::Config::save_nsfw(app.search_config.nsfw) {
                                 app.set_error(format!("NSFW setting not saved: {e:#}"));
@@ -1720,6 +1742,9 @@ async fn run_app(
             Some(info) = info_rx.recv() => {
                 apply_engine_info(&mut app, info);
                 needs_render = true;
+            }
+            Some(answer) = spelling_rx.recv() => {
+                needs_render |= app.apply_spelling(answer);
             }
             Some(outcome) = search_rx.recv() => {
                 needs_render |= app.apply_search_outcome(outcome);
@@ -2176,7 +2201,14 @@ fn handle_search_input_mode(
                 AppMode::Normal
             };
         }
+        // Tab, or → at the end of the query, takes the greyed completion.
+        KeyCode::Tab => {
+            app.accept_completion();
+        }
+        KeyCode::Right if key.modifiers.is_empty() && app.accept_completion() => {}
         KeyCode::Enter => {
+            let query = app.search.input.as_str().trim().to_string();
+            app.remember_search(&query);
             // Live search has usually fetched this already: just move to
             // the list, keeping the highlighted row.
             let fetched = app.search_config.live
@@ -2237,6 +2269,7 @@ async fn handle_search_results_mode(
         KeyCode::Char('r') => retry_search(app, search_tx, search_client),
         KeyCode::Char('n') => app.toggle_nsfw(),
         KeyCode::Char('c') => cycle_category(app, search_tx, search_client),
+        KeyCode::Char('m') => search_suggestion(app, search_tx, search_client),
         KeyCode::Enter => download_selected_result(app, cmd_tx).await,
         KeyCode::Char('A') => pick_selected_result(app, cmd_tx).await,
         _ => {}
@@ -2251,6 +2284,20 @@ fn retry_search(
     if !app.search.in_flight {
         start_search(app, search_tx, search_client, true);
     }
+}
+
+/// Run the "did you mean" query.
+fn search_suggestion(
+    app: &mut App,
+    search_tx: &mpsc::Sender<search::SearchOutcome>,
+    search_client: &mut Option<reqwest::Client>,
+) {
+    let Some(suggestion) = app.did_you_mean().map(str::to_string) else {
+        return;
+    };
+    app.search.input.set(&suggestion);
+    app.remember_search(&suggestion);
+    start_search(app, search_tx, search_client, false);
 }
 
 /// The highlighted search result as `(info hash, title, magnet)`, or `None`
@@ -2293,6 +2340,7 @@ async fn download_selected_result(app: &mut App, cmd_tx: &mpsc::Sender<EngineCom
     };
     send_cmd(cmd_tx, EngineCommand::AddTorrent(magnet), app).await;
     app.search.added.insert(info_hash);
+    app.remember_search(&app.search.query.clone());
     // Stay in the results for multi-grab. Not "Added": a magnet is only a
     // torrent once a peer has sent its metadata, and this used to claim
     // success for a magnet that then never appeared. The engine says
@@ -2307,6 +2355,7 @@ async fn pick_selected_result(app: &mut App, cmd_tx: &mpsc::Sender<EngineCommand
         return;
     };
     let label = crate::ui::util::truncate(&title, 40);
+    app.remember_search(&app.search.query.clone());
     start_preview(
         app,
         magnet,
@@ -2729,6 +2778,11 @@ async fn execute_action(
         A::RetrySearch => retry_search(app, search_tx, search_client),
         A::ToggleNsfw => app.toggle_nsfw(),
         A::CycleCategory => cycle_category(app, search_tx, search_client),
+        A::DidYouMean => search_suggestion(app, search_tx, search_client),
+        A::ClearSearchHistory => match app.search.history.clear() {
+            Ok(()) => app.set_info("Search history cleared".to_string()),
+            Err(e) => app.set_error(format!("Search history not cleared: {e}")),
+        },
         A::CycleResultSort => app.cycle_result_sort(),
         A::ReverseResultSort => app.reverse_result_sort(),
         A::SearchBack => app.mode = AppMode::Normal,
@@ -4531,6 +4585,81 @@ mod tests {
         app.search.input.set("arch");
         app.search_input_changed();
         assert!(app.search.due.is_none());
+    }
+
+    #[tokio::test]
+    async fn tab_takes_the_completion_and_enter_remembers_it() {
+        let (search_tx, _search_rx) = search_channel();
+        let mut client = None;
+        let mut app = App::new();
+        app.search.history.push("debian netinst");
+        app.mode = AppMode::Search;
+        app.search.input.set("Deb");
+        assert_eq!(app.search_completion().as_deref(), Some("ian netinst"));
+
+        handle_search_input_mode(&mut app, key(KeyCode::Tab), &search_tx, &mut client);
+        assert_eq!(app.search.input.as_str(), "Debian netinst");
+        assert_eq!(app.search_completion(), None);
+
+        handle_search_input_mode(&mut app, key(KeyCode::Enter), &search_tx, &mut client);
+        assert_eq!(app.search.history.list(), ["Debian netinst"]);
+        assert!(app.search.history_unsaved);
+    }
+
+    #[test]
+    fn no_completion_mid_query_or_from_history_switched_off() {
+        let mut app = App::new();
+        app.search.history.push("debian");
+        app.search.input.set("deb");
+        app.search.input.handle_key(key(KeyCode::Left));
+        assert_eq!(app.search_completion(), None);
+        app.search.input.set("deb");
+        app.search_config.history = false;
+        assert_eq!(app.search_completion(), None);
+    }
+
+    #[tokio::test]
+    async fn a_thin_search_is_checked_once_and_m_runs_the_correction() {
+        let (search_tx, _search_rx) = search_channel();
+        let mut client = None;
+        let mut app = App::new();
+        app.mode = AppMode::Search;
+        app.search.input.set("interstelar");
+        assert_eq!(app.spelling_due(), None, "still typing");
+        handle_search_input_mode(&mut app, key(KeyCode::Enter), &search_tx, &mut client);
+        assert_eq!(app.spelling_due(), None, "still searching");
+        let nothing = answer(&app, Vec::new());
+        app.apply_search_outcome(nothing);
+        assert_eq!(app.spelling_due().as_deref(), Some("interstelar"));
+        assert_eq!(app.spelling_due(), None, "asked once");
+
+        assert!(app.apply_spelling(search::spelling::Spelling {
+            query: "interstelar".to_string(),
+            suggestion: Some("interstellar".to_string()),
+        }));
+        assert_eq!(app.did_you_mean(), Some("interstellar"));
+
+        search_suggestion(&mut app, &search_tx, &mut client);
+        assert_eq!(app.search.query, "interstellar");
+        assert_eq!(app.search.input.as_str(), "interstellar");
+        assert_eq!(app.did_you_mean(), None);
+    }
+
+    #[test]
+    fn late_adult_or_unwanted_corrections_are_not_shown() {
+        let mut app = App::new();
+        app.search.query = "abc".to_string();
+        app.search.input.set("abc");
+        let said = |query: &str, suggestion: &str| search::spelling::Spelling {
+            query: query.to_string(),
+            suggestion: Some(suggestion.to_string()),
+        };
+        assert!(!app.apply_spelling(said("old", "older")));
+        assert!(!app.apply_spelling(said("abc", "porn")));
+        app.search_config.spelling = false;
+        app.mode = AppMode::SearchResults;
+        app.search.searched_once = true;
+        assert_eq!(app.spelling_due(), None);
     }
 
     #[tokio::test]

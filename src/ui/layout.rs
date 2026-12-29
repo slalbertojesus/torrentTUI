@@ -299,11 +299,17 @@ pub fn render_status_bar(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub fn render_filter_bar(f: &mut Frame, area: Rect, input: &InputWidget, theme: Theme) {
-    render_field_bar(f, area, " Filter: ", input, theme);
+    render_field_bar(f, area, " Filter: ", input, None, theme);
 }
 
-pub fn render_search_bar(f: &mut Frame, area: Rect, input: &InputWidget, theme: Theme) {
-    render_field_bar(f, area, " Search torrents: ", input, theme);
+pub fn render_search_bar(
+    f: &mut Frame,
+    area: Rect,
+    input: &InputWidget,
+    ghost: Option<&str>,
+    theme: Theme,
+) {
+    render_field_bar(f, area, " Search torrents: ", input, ghost, theme);
 }
 
 pub fn render_throttle_bar(f: &mut Frame, area: Rect, step: u8, input: &InputWidget, theme: Theme) {
@@ -312,11 +318,19 @@ pub fn render_throttle_bar(f: &mut Frame, area: Rect, step: u8, input: &InputWid
     } else {
         " Upload limit (KB/s, 0=unlimited): "
     };
-    render_field_bar(f, area, prompt, input, theme);
+    render_field_bar(f, area, prompt, input, None, theme);
 }
 
-/// A bordered one-line bar: a prompt, then the field with its cursor.
-fn render_field_bar(f: &mut Frame, area: Rect, prompt: &str, input: &InputWidget, theme: Theme) {
+/// A bordered one-line bar: a prompt, then the field with its cursor, then
+/// `ghost`, a greyed completion that `Tab` would take.
+fn render_field_bar(
+    f: &mut Frame,
+    area: Rect,
+    prompt: &str,
+    input: &InputWidget,
+    ghost: Option<&str>,
+    theme: Theme,
+) {
     let room = (area.width as usize).saturating_sub(2 + prompt.len());
     let mut spans = vec![Span::styled(
         prompt.to_string(),
@@ -327,6 +341,21 @@ fn render_field_bar(f: &mut Frame, area: Rect, prompt: &str, input: &InputWidget
         Style::default(),
         Some(Style::default().fg(theme.text)),
     ));
+    if let Some(ghost) = ghost {
+        // The cursor sits on the ghost's first letter, not in a gap before it.
+        let mut letters = ghost.chars();
+        if let (Some(first), Some(at)) = (
+            letters.next(),
+            spans.iter().position(|s| s.content == "\u{2588}"),
+        ) {
+            let muted = Style::default().fg(theme.muted);
+            spans[at] = Span::styled(
+                first.to_string(),
+                muted.add_modifier(ratatui::style::Modifier::REVERSED),
+            );
+            spans.push(Span::styled(letters.as_str().to_string(), muted));
+        }
+    }
     let bar = Paragraph::new(Line::from(spans)).block(
         Block::default()
             .borders(Borders::ALL)

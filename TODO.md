@@ -20,3 +20,8 @@ A larger run the same day (3 queries, top 6 hits, a second long try for failures
 Rejected: TorrentDownloads (1/4), Internet Archive and LibriVox (0/4; they depend on web seeds).
 
 - [ ] Recheck the LibriVox and Internet Archive sources if the engine gains web seed support.
+
+## Search input
+
+- [x] Autocomplete: grey ghost text from past searches, then from titles seen this session; Tab accepts. Local only. Needs search history saved to disk, with a way to clear it.
+- [x] "Did you mean": when a search finds little or nothing, ask Wikipedia for a spelling suggestion and show it above the results; one key runs it. Use the search proxy, respect the NSFW filter, and allow switching it off.

@@ -18,11 +18,13 @@
 pub mod adult;
 pub mod apibay;
 pub mod bitsearch;
+pub mod complete;
 pub mod knaben;
 pub mod lime;
 pub mod live;
 pub mod nyaa;
 mod rss;
+pub mod spelling;
 pub mod tgx;
 pub mod torrents_csv;
 pub mod yts;

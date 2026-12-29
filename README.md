@@ -43,6 +43,12 @@ Checked on 2026-12-23: for the top hits of three searches, the engine fetched th
 
 Press <kbd>c</kbd> for Ebooks or Audiobooks. Those ask only The Pirate Bay, Knaben and, for ebooks, Nyaa.
 
+#### ⌨️ Autocomplete and "did you mean"
+
+- While you type, the rest of an earlier search (or of a title already seen) appears in grey. <kbd>Tab</kbd>, or <kbd>→</kbd> at the end, takes it.
+- A search is remembered when you press <kbd>Enter</kbd> or download a result, in `search_history.json` on your computer. "Clear search history" in the <kbd>:</kbd> palette deletes it, and `history = false` under `[search]` turns it off.
+- When a search finds fewer than three results, its text is sent to Wikipedia for a spelling correction, shown above the results; <kbd>m</kbd> searches it. It uses your proxy if you set one. `spelling = false` turns it off.
+
 #### 🔞 NSFW filter
 
 On by default, and your choice is remembered.
@@ -389,6 +395,8 @@ accounts, or API keys involved. Both providers can be toggled off in
 | `r` | Retry the same query |
 | `n` / `Ctrl+N` | Show or hide adult (NSFW) results |
 | `c` / `Ctrl+T` | Switch category (All → Ebooks → Audiobooks) |
+| `m` | Search the "did you mean" suggestion |
+| `:` | Clear search history |
 | `Esc` / `q` | Back to the torrent list (results are kept) |
 
 #### Where do the magnet links come from?
@@ -548,6 +556,8 @@ enable_limetorrents = true    # LimeTorrents
 timeout_secs = 8              # per-provider HTTP timeout (clamped to 1-30)
 max_results = 50              # cap on merged results (clamped to 1-500)
 live = true                   # search while typing
+history = true                # remember searches, for autocomplete
+spelling = true               # "did you mean", asked of Wikipedia
 nsfw = false                  # show adult results (`n` toggles)
 
 [privacy]                     # all applied at startup; restart to change
@@ -779,7 +789,7 @@ A few defaults worth knowing:
 - **UPnP is off by default.** Enabling it (`network.enable_upnp = true`) opens an external port via your router and exposes you to peers outside your LAN.
 - **No background process without an explicit action.** `q` and `Ctrl+C` stop the engine. Only `Ctrl+D` leaves anything running, it always asks for confirmation first (regardless of `confirm_on_quit`), and it tells you the pid and how to stop it. `torrenttui --status` answers "is anything running?" at any time without starting anything. See [Background sessions](#background-sessions).
 - **No telemetry.** TorrentTUI makes no outbound connections except to BitTorrent peers, trackers, (if DHT is enabled) the DHT network, and — only when you submit a search — the search providers below.
-- **Search queries go to the indexers you enable.** Searching sends the query text, including partly typed queries each time you pause (only on `Enter` with `live = false`) (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org`, `torrents-csv.com`, `api.knaben.org`, `nyaa.si`, `bitsearch.eu` (off by default), `movies-api.accel.li` (YTS), `torrentgalaxy.one` and/or `limetorrents.fun`. No request is made until you type a search, and each provider can be disabled in `[search]`; disabling all of them turns the feature off entirely. Queries are not written to the log at the default filter. When `privacy.proxy_url` is set, these queries also go through the proxy.
+- **Search queries go to the indexers you enable.** Searching sends the query text, including partly typed queries each time you pause (only on `Enter` with `live = false`) (nothing else — no identifiers, accounts, or keys) over HTTPS to `apibay.org`, `torrents-csv.com`, `api.knaben.org`, `nyaa.si`, `bitsearch.eu` (off by default), `movies-api.accel.li` (YTS), `torrentgalaxy.one` and/or `limetorrents.fun`. No request is made until you type a search, and each provider can be disabled in `[search]`; disabling all of them turns the feature off entirely. Queries are not written to the log at the default filter. When a finished search finds fewer than three results, the query is also sent to `en.wikipedia.org` for a spelling suggestion (`spelling = false` stops this). Searches you commit to are saved in `search_history.json` in the session folder (`history = false` stops this). When `privacy.proxy_url` is set, these queries also go through the proxy.
 - **Notifications.** Control characters are stripped from torrent names at the engine boundary, and names are additionally Pango-escaped before reaching the Linux notification daemon. macOS plays a sound instead of sending a notification, so no name leaves the process there. Disable entirely with `ui.enable_notifications = false`.
 - **HTTP streaming API is loopback-only and authenticated.** The embedded API used for the `s` stream keybinding binds to `127.0.0.1:0`, is mounted read-only, and requires HTTP basic auth with a random password generated per run. The credentials ride in the stream URL handed to your media player, which means they are visible in that process's argv while it runs. Changing `network.http_api_bind` to a routable interface sends those credentials over plaintext HTTP — do this only on a trusted LAN.
 

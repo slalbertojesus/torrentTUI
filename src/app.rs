@@ -27,7 +27,9 @@ use crate::add_picker::AddPickerState;
 use crate::config::{PlayerConfig, SearchConfig};
 use crate::health;
 use crate::recent_dirs::RecentDirs;
+use crate::search::spelling::Spelling;
 use crate::search::{SearchOutcome, SearchResult};
+use crate::search_history::SearchHistory;
 use crate::sorting::{natural_cmp, FileSort, SortPrefs};
 use crate::theme::{self, Theme};
 use crate::types::{AppMode, DetailTab, NetworkHealth, SortColumn, TorrentInfo, TorrentStatus};
@@ -317,6 +319,14 @@ pub struct SearchState {
     pub adult_hidden: usize,
     /// The NSFW setting was toggled and is not yet written to the config.
     pub nsfw_unsaved: bool,
+    /// Committed searches, for autocomplete.
+    pub history: SearchHistory,
+    /// The history changed and is not yet written to disk.
+    pub history_unsaved: bool,
+    /// The last query a spelling suggestion was asked for.
+    pub spelling_asked: String,
+    /// `(query, suggestion)` from the last answer that had one.
+    pub did_you_mean: Option<(String, String)>,
 }
 
 impl SearchState {
@@ -341,6 +351,10 @@ impl SearchState {
             due: None,
             adult_hidden: 0,
             nsfw_unsaved: false,
+            history: SearchHistory::default(),
+            history_unsaved: false,
+            spelling_asked: String::new(),
+            did_you_mean: None,
         }
     }
 }
@@ -1336,6 +1350,84 @@ impl App {
         let wanted = typed.chars().count() >= crate::search::live::MIN_LIVE_CHARS
             && typed != self.search.query;
         self.search.due = wanted.then(|| Instant::now() + crate::search::live::DEBOUNCE);
+    }
+
+    /// The greyed rest of the query, offered while the cursor is at its end.
+    pub fn search_completion(&self) -> Option<String> {
+        let typed = self.search.input.as_str();
+        if self.search.input.before_cursor().len() != typed.len() {
+            return None;
+        }
+        let history = if self.search_config.history {
+            self.search.history.list()
+        } else {
+            &[]
+        };
+        crate::search::complete::suggest(
+            typed,
+            history,
+            self.search.pool.iter().map(|r| r.title.as_str()),
+            self.search_config.nsfw,
+        )
+    }
+
+    /// Take the offered completion; `false` if there is none.
+    pub fn accept_completion(&mut self) -> bool {
+        let Some(rest) = self.search_completion() else {
+            return false;
+        };
+        self.search.input.insert_str(&rest);
+        self.search_input_changed();
+        true
+    }
+
+    /// Add a query the user committed to to the history.
+    pub fn remember_search(&mut self, query: &str) {
+        if self.search_config.history && !self.search_blocked(query) {
+            self.search.history_unsaved |= self.search.history.push(query);
+        }
+    }
+
+    /// The query to get a spelling suggestion for, if one is now wanted: a
+    /// finished search on the results screen that found little. Each query is
+    /// asked about once, and partly typed ones never.
+    pub fn spelling_due(&mut self) -> Option<String> {
+        let search = &self.search;
+        let wanted = self.search_config.spelling
+            && self.mode == AppMode::SearchResults
+            && !search.in_flight
+            && search.due.is_none()
+            && search.searched_once
+            && !search.query.is_empty()
+            && search.query != search.spelling_asked
+            && search.results.len() < crate::search::spelling::FEW_RESULTS
+            && !self.search_blocked(&search.query);
+        if !wanted {
+            return None;
+        }
+        self.search.spelling_asked = self.search.query.clone();
+        Some(self.search.query.clone())
+    }
+
+    /// Keep an answer for the query still on screen; returns whether it did.
+    pub fn apply_spelling(&mut self, answer: Spelling) -> bool {
+        let Some(suggestion) = answer.suggestion else {
+            return false;
+        };
+        if answer.query != self.search.query || self.search_blocked(&suggestion) {
+            return false;
+        }
+        self.search.did_you_mean = Some((answer.query, suggestion));
+        true
+    }
+
+    /// The suggestion to show, if it belongs to the query on screen.
+    pub fn did_you_mean(&self) -> Option<&str> {
+        let (query, suggestion) = self.search.did_you_mean.as_ref()?;
+        let current = *query == self.search.query
+            && (!self.search_config.live || self.search.input.as_str().trim() == query);
+        (current && self.search_config.spelling && !self.search_blocked(suggestion))
+            .then_some(suggestion.as_str())
     }
 
     /// Whether the table is covered by the spinner, so its rows can't be

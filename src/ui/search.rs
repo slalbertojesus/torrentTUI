@@ -15,8 +15,28 @@ use crate::app::App;
 use crate::ui::layout::format_size;
 use crate::ui::progress::SPINNER_FRAMES;
 
-pub fn render_search_view(f: &mut Frame, area: Rect, app: &mut App) {
+pub fn render_search_view(f: &mut Frame, mut area: Rect, app: &mut App) {
     let theme = app.theme;
+    // "Did you mean" sits on its own line above whatever the search found.
+    if let Some(suggestion) = app.did_you_mean() {
+        let line = Line::from(vec![
+            Span::styled(" Did you mean: ", Style::default().fg(theme.warning)),
+            Span::styled(
+                suggestion.to_string(),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD | Modifier::ITALIC),
+            ),
+            Span::styled("?  (m to search it)", Style::default().fg(theme.muted)),
+        ]);
+        let top = Rect {
+            height: area.height.min(1),
+            ..area
+        };
+        f.render_widget(Paragraph::new(line), top);
+        area.y += top.height;
+        area.height -= top.height;
+    }
     let title = block_title(app);
     let block = Block::default()
         .title(title)
@@ -395,5 +415,42 @@ mod tests {
         let mut app = app_with_results(Vec::new());
         app.search.provider_errors = vec!["apibay: HTTP 403".to_string()];
         assert_eq!(block_title(&app), " Search: \"q\" \u{2014} 0 results ");
+    }
+
+    #[test]
+    fn a_correction_shows_above_the_results_and_the_ghost_in_the_bar() {
+        use ratatui::{backend::TestBackend, Terminal};
+        let mut app = app_with_results(Vec::new());
+        app.search.query = "interstelar".to_string();
+        app.search.input.set("interstelar");
+        app.search.did_you_mean = Some(("interstelar".into(), "interstellar".into()));
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_search_view(f, Rect { height: 9, ..area }, &mut app);
+                let bar = Rect {
+                    y: 9,
+                    height: 3,
+                    ..area
+                };
+                crate::ui::layout::render_search_bar(
+                    f,
+                    bar,
+                    &app.search.input,
+                    Some(" 2014"),
+                    app.theme,
+                );
+            })
+            .unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("Did you mean: interstellar?"));
+        assert!(screen.contains("Search torrents: interstelar 2014"));
     }
 }
